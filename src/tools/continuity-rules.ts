@@ -28,15 +28,22 @@ export const LANGUAGE_DEPENDENT_CONTINUITY_CHECKS = [
 const NEARBY = 200;
 
 /** Every name a character answers to, and the parts of a full name. */
-export function namesOf(character: Character): string[] {
+export function namesOf(character: Character, rules?: LanguageRules | null): string[] {
+  // Parts that name nobody on their own: a title ("Frau Berger", "Mrs.
+  // Hale") or a function word ("der Alte" would otherwise make every "der"
+  // in the chapter a mention of the character).
+  const notParts = new Set(
+    [...(rules?.honorifics ?? []), ...(rules?.stopWords ?? []), ...(rules?.determiners ?? [])].map((w) => w.toLowerCase())
+  );
   const names = new Set<string>();
   for (const name of [character.name, ...character.aliases]) {
     const trimmed = name.trim();
     if (!trimmed) continue;
     names.add(trimmed);
     // "Mara Vance" is tagged "Mara said" as often as "Mara Vance said".
-    for (const part of trimmed.split(/\s+/)) {
-      if (part.length > 1) names.add(part);
+    for (const raw of trimmed.split(/\s+/)) {
+      const part = raw.replace(/[.,;:]+$/, "");
+      if (part.length > 1 && !notParts.has(part.toLowerCase())) names.add(part);
     }
   }
   return [...names];
@@ -53,18 +60,54 @@ function oppositePattern(word: string, rules: LanguageRules): RegExp {
   const endings = rules.adjectiveEndings.length
     ? `(?:${rules.adjectiveEndings.map(escapeRegExp).join("|")})?`
     : "";
+  // A hyphen joins words: "short" is not in "short-tempered", "alt" not in
+  // "alt-modisch".
   return new RegExp(
-    `(?<![\\p{L}\\p{N}_])${escapeRegExp(word.normalize("NFC"))}${endings}(?![\\p{L}\\p{N}_])`,
+    `(?<![\\p{L}\\p{N}_-])${escapeRegExp(word.normalize("NFC"))}${endings}(?![\\p{L}\\p{N}_-])`,
     rules.adjectivesLowercase ? "gu" : "giu"
   );
 }
 
+// "not tall", "nicht groß": a negated key says the opposite of the key.
+const NEGATION = /(?:^|[\s,])(?:not|never|nicht|nie|kein|keine|keiner|keinesfalls)\s+(?:\p{L}+\s+)?$/iu;
+
 // The trait keys a free-text trait mentions: "very tall" is about "tall".
 function traitKeys(trait: string, rules: LanguageRules): string[] {
   const normalized = normalizeForCompare(trait);
-  return Object.keys(rules.traitOpposites).filter((key) =>
-    oppositePattern(key, rules).test(normalized)
+  return Object.keys(rules.traitOpposites).filter((key) => {
+    const match = oppositePattern(key, rules).exec(normalized);
+    return !!match && !NEGATION.test(normalized.slice(0, match.index));
+  });
+}
+
+// Words after an adjective that keep it about the character: "old and
+// tired", "alt und müde".
+const CONJUNCTIONS = new Set(["and", "or", "but", "as", "like", "und", "oder", "aber", "wie", "doch", "sondern"]);
+
+/**
+ * An adjective straight before another word describes that word: "das alte
+ * Haus", "the old house". Before the character's own name ("die alte Anna"),
+ * a conjunction or punctuation ("Anna war alt.") it may describe the
+ * character.
+ */
+function describesSomethingElse(text: string, end: number, nameParts: Set<string>): boolean {
+  const next = /^[ \t]+(\p{L}[\p{L}'’-]*)/u.exec(text.slice(end));
+  if (!next) return false;
+  const word = next[1].toLowerCase();
+  return !nameParts.has(word) && !CONJUNCTIONS.has(word);
+}
+
+/** The sentence around `at`: from after the last end mark before it to the next one. */
+function sentenceAround(text: string, at: number): [number, number] {
+  const before = text.slice(0, at);
+  const start = Math.max(
+    ...[".", "!", "?", "…", "\n\n"].map((mark) => {
+      const i = before.lastIndexOf(mark);
+      return i === -1 ? 0 : i + mark.length;
+    })
   );
+  const rest = text.slice(at).search(/[.!?…]|\n\n/);
+  return [start, rest === -1 ? text.length : at + rest];
 }
 
 export function checkCharacters(
@@ -80,21 +123,37 @@ export function checkCharacters(
 
   // A trait in the story bible contradicted near the character's name.
   for (const character of bible.characters) {
-    const namePositions = namesOf(character).flatMap((name) =>
-      positions(text, wholeWordRegExp(name))
+    // Names are matched case-sensitively: "I will wait" does not mention
+    // Will, nor "sah ihn ernst an" Ernst.
+    const namePositions = namesOf(character, rules).flatMap((name) =>
+      positions(text, wholeWordRegExp(name, "gu"))
     );
     if (namePositions.length === 0) continue;
+    const nameParts = new Set(namesOf(character, rules).flatMap((n) => n.toLowerCase().split(/\s+/)));
 
     for (const trait of character.traits) {
       for (const key of traitKeys(trait, rules)) {
         for (const opposite of rules.traitOpposites[key]) {
-          const hit = positions(text, oppositePattern(opposite, rules)).find((at) =>
-            namePositions.some((nameAt) => Math.abs(nameAt - at) < NEARBY)
-          );
+          // In the same sentence as a mention of the character: "Anna betrat
+          // das alte Haus" two hundred characters from "jung" said nothing
+          // about Anna. Still only a warning — the sentence may describe
+          // someone or something else.
+          const pattern = oppositePattern(opposite, rules);
+          const hit = [...text.matchAll(pattern)].find((m) => {
+            const at = m.index ?? 0;
+            // "Mara, die kleine Frau vom Kai": a phrase set off after the name
+            // is about the character, whatever noun follows the adjective.
+            const apposition = namePositions.some((nameAt) =>
+              /^[\p{L}'’-]*,\s*(?:\p{L}+\s+)?$/u.test(text.slice(nameAt, at))
+            );
+            if (!apposition && describesSomethingElse(text, at + m[0].length, nameParts)) return false;
+            const [from, to] = sentenceAround(text, at);
+            return namePositions.some((nameAt) => nameAt >= from && nameAt < to && Math.abs(nameAt - at) < NEARBY);
+          })?.index;
           if (hit !== undefined) {
             flags.push({
               type: "character",
-              severity: "error",
+              severity: "warning",
               code: "trait_contradiction",
               chapterId,
               entities: { characterId: character.id },
@@ -110,10 +169,11 @@ export function checkCharacters(
 
   // Someone speaking in a dialogue tag who is not in the story bible.
   const known = new Set(
-    bible.characters.flatMap((c) => namesOf(c).map((n) => normalizeForCompare(n)))
+    bible.characters.flatMap((c) => namesOf(c, rules).map((n) => normalizeForCompare(n)))
   );
   const reported = new Set<string>();
-  for (const { at, name } of speakerTagMatches(text, rules)) {
+  const cast = bible.characters.flatMap((c) => [c.name, ...c.aliases]);
+  for (const { at, name } of speakerTagMatches(text, rules, cast)) {
     const key = normalizeForCompare(name);
     if (known.has(key) || reported.has(key) || name.length <= 2) continue;
     reported.add(key);
@@ -248,7 +308,7 @@ export function checkScenePov(
       continue;
     }
     const text = scene.text.normalize("NFC");
-    if (!namesOf(character).some((name) => wholeWordRegExp(name).test(text))) {
+    if (!namesOf(character).some((name) => wholeWordRegExp(name, "gu").test(text))) {
       flags.push({
         type: "character",
         severity: "warning",

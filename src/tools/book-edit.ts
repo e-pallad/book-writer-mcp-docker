@@ -138,12 +138,12 @@ class LintReport {
     plotThreads: { count: 0, examples: [] },
   };
 
-  constructor(private exclusions: string[]) {}
+  constructor(private exclusions: string[], private eszett = true) {}
 
   /** Scans one field; `where` names it in an example. */
   field(location: LintLocation, text: string | undefined, where: string): void {
     if (!text) return;
-    const hits = findSubstituteSpellings(text, this.exclusions);
+    const hits = findSubstituteSpellings(text, this.exclusions, { eszett: this.eszett });
     const place = this.places[location];
     place.count += hits.length;
     for (const hit of hits.slice(0, LINT_EXAMPLES - place.examples.length)) {
@@ -153,7 +153,7 @@ class LintReport {
 
   chapter(chapter: ChapterMeta, content: string): void {
     const text = toNFC(content);
-    const hits = findSubstituteSpellings(text, this.exclusions);
+    const hits = findSubstituteSpellings(text, this.exclusions, { eszett: this.eszett });
     if (!hits.length) return;
     const place = this.places.chapters;
     place.count += hits.length;
@@ -243,7 +243,9 @@ export function registerBookEditTools(server: ToolServer): void {
     },
     async ({ exclude }) => {
       const registry = requireProject();
-      const report = new LintReport(exclusionList(exclude ?? []));
+      // Swiss (and Liechtenstein) German has no ß: "Strasse" is right there.
+      const region = projectLanguage().tag.split("-")[1]?.toUpperCase();
+      const report = new LintReport(exclusionList(exclude ?? []), !(region === "CH" || region === "LI"));
 
       const ordered = chaptersInOrder(registry);
       for (const chapter of ordered) {

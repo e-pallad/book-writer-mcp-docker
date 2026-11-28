@@ -4,7 +4,8 @@ import {
   getRegistry,
   getStoryBible,
   getTimeline,
-  loadOrInitTimeline,
+  timelineFromLegacy,
+  ensureTimeline,
   updateTimeline,
 } from "../storage/filestore";
 import { Registry, StoryBible, TimelineEvent } from "../storage/schema";
@@ -12,6 +13,7 @@ import { resolveChapter } from "../storage/chapters";
 import { BookMCPError } from "../utils/errors";
 import { normalizeForCompare } from "../utils/text";
 import { briefSchema, writeReply } from "./brief";
+import { findCharacter } from "../storage/bible";
 
 function jsonResult(payload: unknown) {
   return {
@@ -38,13 +40,9 @@ function resolveChapterId(registry: Registry | null, ref: string): string {
 // Characters likewise: an author names them, the file stores ids.
 function resolveCharacterId(bible: StoryBible | null, ref: string): string {
   if (!bible) return ref;
-  const needle = normalizeForCompare(ref);
-  const match = bible.characters.find(
-    (c) =>
-      c.id === ref ||
-      normalizeForCompare(c.name) === needle ||
-      c.aliases.some((a) => normalizeForCompare(a) === needle)
-  );
+  // The lookup every other tool uses: id, name, alias, then one unambiguous
+  // word of a name ("Mara" for "Mara Vance").
+  const match = findCharacter(bible, ref);
   if (!match) {
     throw new BookMCPError(
       `Character "${ref}" is not in the story bible. Add them with book_character_add first, or pass an existing id.`
@@ -212,7 +210,11 @@ export function registerTimelineTools(server: ToolServer): void {
     async ({ chapterId, characterId }) => {
       const registry = getRegistry();
       const bible = getStoryBible();
-      const timeline = getTimeline() ?? loadOrInitTimeline();
+      // A project without timeline.json is migrated first — under the story
+      // bible's and the timeline's locks, so it cannot overwrite a character
+      // added at the same moment.
+      await ensureTimeline();
+      const timeline = getTimeline() ?? timelineFromLegacy(getStoryBible());
 
       let events = timeline.events;
       if (chapterId !== undefined) {

@@ -248,12 +248,12 @@ export function saveTimeline(timeline: Timeline): void {
  * story bible. Nothing ever wrote to it — there was no tool that could — but a
  * hand-edited project might, so the events are moved rather than dropped.
  */
-export function loadOrInitTimeline(): Timeline {
-  const existing = getTimeline();
-  if (existing) return existing;
-
+/**
+ * The timeline a project without timeline.json has: the events of the old
+ * story-bible shape, converted, or none. Reads only — for a read-only tool.
+ */
+export function timelineFromLegacy(bible: StoryBible | null = getStoryBible()): Timeline {
   const timeline: Timeline = { events: [] };
-  const bible = getStoryBible();
 
   if (bible?.timeline?.length) {
     const now = new Date().toISOString();
@@ -270,7 +270,19 @@ export function loadOrInitTimeline(): Timeline {
       updatedAt: now,
     }));
   }
+  return timeline;
+}
 
+/**
+ * The timeline, creating and migrating it first when the project has none.
+ * Writes timeline.json and story-bible.json, so call it with both held.
+ */
+export function loadOrInitTimeline(): Timeline {
+  const existing = getTimeline();
+  if (existing) return existing;
+
+  const bible = getStoryBible();
+  const timeline = timelineFromLegacy(bible);
   saveTimeline(timeline);
 
   if (bible) {
@@ -289,12 +301,28 @@ export function loadOrInitTimeline(): Timeline {
 export function updateTimeline(
   mutate: (timeline: Timeline) => unknown | Promise<unknown>
 ): Promise<Timeline> {
-  return withFileLock(mcpPath(TIMELINE_FILE), async () => {
-    const timeline = loadOrInitTimeline();
+  return ensureTimeline().then(() => withFileLock(mcpPath(TIMELINE_FILE), async () => {
+    const timeline = getTimeline() ?? { events: [] };
     const outcome = await mutate(timeline);
     if (outcome !== ABORT) saveTimeline(timeline);
     return timeline;
-  });
+  }));
+}
+
+/**
+ * Creates timeline.json (migrating the old story-bible events) when it is
+ * missing. The migration rewrites story-bible.json too, so it runs with both
+ * files held, in the order used everywhere: story bible, then timeline. It
+ * used to run under the timeline lock alone, and could write back a story
+ * bible read before a concurrent book_character_add saved its character.
+ */
+export async function ensureTimeline(): Promise<void> {
+  if (getTimeline()) return;
+  await withFileLock(mcpPath("story-bible.json"), () =>
+    withFileLock(mcpPath(TIMELINE_FILE), () => {
+      loadOrInitTimeline();
+    })
+  );
 }
 
 // Writing log
