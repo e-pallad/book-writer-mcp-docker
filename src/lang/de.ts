@@ -217,6 +217,32 @@ export const de: LanguageRules = {
       "balken", "haken", "brunnen", "daumen", "rahmen", "samen", "streifen",
       "posten", "braten", "schinken", "nacken", "tropfen", "kasten", "schlitten",
       "becken", "kissen", "laken", "eisen", "wappen", "examen",
+      // A compound the prefix test below would take for a derivation.
+      "vorgarten",
+    ],
+    // The same nouns as the head of a compound: "Tageszeitung",
+    // "Fußbodenheizung", "Gemüsegarten", "Sofakissen". Left out are heads
+    // that also end ordinary verbs, and so infinitives after "das" or "beim":
+    // "eisen" ("das Reisen", "das Kreisen"), "segen", "samen", "rasen".
+    nominalisationCompoundHeads: [
+      "zeitung", "wohnung", "heizung", "kleidung", "festung", "siedlung",
+      "lichtung", "kreuzung", "zeichnung", "rechnung", "packung", "leitung",
+      "regierung", "bedienung", "ladung", "rüstung", "brandung",
+      "hafen", "garten", "boden", "ofen", "wagen", "regen", "magen", "rücken",
+      "felsen", "graben", "kragen", "schatten", "faden", "laden", "norden",
+      "süden", "westen", "osten", "morgen", "besen", "bogen", "balken", "haken",
+      "brunnen", "daumen", "rahmen", "streifen", "posten", "braten", "schinken",
+      "nacken", "tropfen", "kasten", "schlitten", "becken", "kissen", "laken",
+      "wappen", "examen",
+    ],
+    // Before a head, these make a derivation ("Einladung", "Entrüstung",
+    // "Auszeichnung", "Hochrechnung", "Begleitung", "beim Ausgraben"), not a
+    // compound.
+    verbalPrefixes: [
+      "ab", "an", "auf", "aus", "be", "bei", "dar", "durch", "ein", "emp", "ent",
+      "er", "fort", "ge", "her", "hin", "hoch", "los", "miss", "mit", "nach",
+      "über", "um", "unter", "ver", "voll", "vor", "weg", "weiter", "wider",
+      "wieder", "zer", "zu", "zurück", "zusammen", "heim",
     ],
     // "schien" is also plain "shone": "Die Sonne schien", "Draußen schien
     // der Mond". A light source within three words either side is that

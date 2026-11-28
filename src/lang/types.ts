@@ -82,6 +82,16 @@ export interface AiPatternRules {
   nominalisations: RegExp[];
   /** Matches of the patterns above that are ordinary concrete nouns ("Zeitung", "moment"). Lowercase. */
   nominalisationExceptions?: string[];
+  /**
+   * Concrete nouns that stay concrete at the end of a compound
+   * ("Tageszeitung", "Gemüsegarten"), where the language builds compounds that
+   * way. Lowercase. A word is only excepted as a compound when what comes
+   * before the head is more than verbal prefixes: "Einladung" is a derivation
+   * of "einladen", not a kind of "Ladung".
+   */
+  nominalisationCompoundHeads?: string[];
+  /** The verbal prefixes for that test ("ein", "ent", "aus"). Lowercase. */
+  verbalPrefixes?: string[];
   /** Verbs that hedge what the narration states ("seemed", "schien"). */
   hedges: RegExp;
 }

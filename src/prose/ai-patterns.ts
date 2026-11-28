@@ -63,6 +63,20 @@ function findAll(prose: string, pattern: RegExp): { index: number; match: string
   return [...prose.matchAll(globalOf(pattern))].map((m) => ({ index: m.index ?? 0, match: m[0] }));
 }
 
+// What comes before a compound's head is at least this long once leading
+// verbal prefixes are taken off. "Tages-zeitung" is a compound; "Ein-ladung"
+// (nothing left) and "Be-g-leitung" (one letter left) are derivations.
+const MIN_COMPOUND_PREFIX = 3;
+
+/** The fewest letters left of `word` once leading verbal prefixes are taken off, any way they split. */
+function leftAfterPrefixes(word: string, prefixes: string[]): number {
+  let fewest = word.length;
+  for (const p of prefixes) {
+    if (p && word.startsWith(p)) fewest = Math.min(fewest, leftAfterPrefixes(word.slice(p.length), prefixes));
+  }
+  return fewest;
+}
+
 function hitsOf(prose: string, found: { index: number; match: string }[]): AiPatternHit[] {
   const listed = found.slice(0, MAX_HITS);
   const paragraphs = paragraphNumbersAt(prose, listed.map((f) => f.index));
@@ -112,6 +126,14 @@ export function analyzeAiPatterns(
 
   // Nominalisations.
   const exceptions = new Set((ai.nominalisationExceptions ?? []).map((w) => w.toLowerCase()));
+  const heads = (ai.nominalisationCompoundHeads ?? []).map((w) => w.toLowerCase());
+  const prefixes = (ai.verbalPrefixes ?? []).map((w) => w.toLowerCase());
+  const excepted = (form: string) =>
+    exceptions.has(form) ||
+    heads.some((head) => {
+      if (!form.endsWith(head)) return false;
+      return leftAfterPrefixes(form.slice(0, -head.length), prefixes) >= MIN_COMPOUND_PREFIX;
+    });
   const nominal = new Map<string, number>();
   let nominalCount = 0;
   for (const pattern of ai.nominalisations) {
@@ -121,7 +143,7 @@ export function analyzeAiPatterns(
       const lower = noun.toLowerCase();
       // Exceptions are listed in the singular; "Zeitungen", "stations" and
       // "businesses" are the same nouns.
-      if ([lower, lower.replace(/(?:en|es|s)$/u, ""), lower.replace(/s$/u, "")].some((w) => exceptions.has(w))) continue;
+      if ([lower, lower.replace(/(?:en|es|s)$/u, ""), lower.replace(/s$/u, "")].some(excepted)) continue;
       nominalCount++;
       nominal.set(noun, (nominal.get(noun) ?? 0) + 1);
     }

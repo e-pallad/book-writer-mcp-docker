@@ -121,6 +121,31 @@ test("German: schien/schienen/wirkte/wirkten, but not light that shines", () => 
   }
 });
 
+test("German: compounds of a concrete head are excepted, derivations with verbal prefixes are not", () => {
+  const counted = (noun) => analyzeAiPatterns(`Die ${noun} war da.`, de).nominalisations.count;
+  const compounds = [
+    "Tageszeitung", "Tageszeitungen", "Mietwohnung", "Fußbodenheizung", "Arbeitskleidung", "Waldlichtung",
+    "Straßenkreuzung", "Stromrechnung", "Wasserleitung", "Abwasserleitung", "Hochspannungsleitung",
+    "Schiffsladung", "Ritterrüstung", "Fernbedienung",
+  ];
+  for (const noun of compounds) assert.equal(counted(noun), 0, noun);
+  // A head with nothing but verbal prefixes before it is a derivation of a
+  // verb and still a nominalisation, as is "Be-g-leitung".
+  const derived = [
+    "Einladung", "Vorladung", "Entrüstung", "Aufrüstung", "Auszeichnung", "Abrechnung", "Berechnung",
+    "Hochrechnung", "Bezeichnung", "Einleitung", "Anleitung", "Begleitung", "Weiterleitung",
+  ];
+  for (const noun of derived) assert.equal(counted(noun), 1, noun);
+
+  const after = (phrase) => analyzeAiPatterns(`Sie war ${phrase} da.`, de).nominalisations.count;
+  for (const phrase of ["zum Gemüsegarten", "zum Fischerhafen", "zum Vorgarten", "das Sofakissen"]) {
+    assert.equal(after(phrase), 0, phrase);
+  }
+  for (const phrase of ["beim Ausgraben", "beim Abladen", "das Reisen", "das Kreisen"]) {
+    assert.equal(after(phrase), 1, phrase);
+  }
+});
+
 test("German: masculine and concrete nouns in -en after zum/beim/das are not infinitives", () => {
   const report = analyzeAiPatterns("Sie ging zum Hafen und zum Garten, das Kissen lag da. Beim Warten und zum Essen.", de);
   assert.deepEqual(report.nominalisations.top.map((n) => n.word), ["Warten", "Essen"]);
