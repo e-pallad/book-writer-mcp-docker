@@ -14,9 +14,13 @@
 // why the useful unit here is "run this whole read-modify-write with the file
 // to yourself" rather than a lock around each helper.
 //
-// This is deliberately an in-process queue, not a cross-process lock: one
-// container serving one project is the deployment this server is built for.
-// Two processes sharing a project directory would still race.
+// This is an in-process queue. The one file a second process writes is
+// notes.json — the preview server (its own container in docker-compose)
+// saves passages marked in the reader there — and that file is additionally
+// guarded by withCrossProcessLock below.
+
+import * as fs from "fs";
+import * as path from "path";
 
 type Tail = Promise<void>;
 
@@ -48,6 +52,64 @@ export function withFileLock<T>(key: string, task: () => T | Promise<T>): Promis
   });
 
   return result;
+}
+
+// A lock file older than this is taken to be left over from a process that
+// died holding it. Every task under the lock is a read-modify-write of one
+// small JSON file, far quicker than this.
+const STALE_LOCK_MS = 30_000;
+const LOCK_RETRY_MS = 20;
+const LOCK_TIMEOUT_MS = 10_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function acquireLockFile(lockPath: string): Promise<void> {
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      // "wx" fails if the file exists: creating it is the atomic test-and-set.
+      fs.writeFileSync(lockPath, String(process.pid), { flag: "wx" });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") {
+        // The directory does not exist yet: nothing to contend with.
+        fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+        continue;
+      }
+      if (code !== "EEXIST") throw error;
+    }
+    try {
+      if (Date.now() - fs.statSync(lockPath).mtimeMs > STALE_LOCK_MS) {
+        fs.rmSync(lockPath, { force: true });
+        continue;
+      }
+    } catch {
+      continue; // Released between the two calls; try again at once.
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for ${lockPath}; another process holds it.`);
+    }
+    await sleep(LOCK_RETRY_MS);
+  }
+}
+
+/**
+ * withFileLock, and in addition a lock file next to `filePath` that other
+ * processes respect: for a file more than one process writes.
+ */
+export function withCrossProcessLock<T>(filePath: string, task: () => T | Promise<T>): Promise<T> {
+  return withFileLock(filePath, async () => {
+    const lockPath = `${filePath}.lock`;
+    await acquireLockFile(lockPath);
+    try {
+      return await task();
+    } finally {
+      fs.rmSync(lockPath, { force: true });
+    }
+  });
 }
 
 /** Number of paths with work queued. Exposed for tests. */

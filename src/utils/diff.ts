@@ -117,8 +117,13 @@ function groupChanges(edits: Edit[]): Edit[] {
 /**
  * Myers' greedy O(ND) diff. `trace` keeps the furthest-reaching path after
  * each edit so the edit script can be recovered by walking back through it.
+ *
+ * Each step's record holds only the diagonals that step can read, -(d+1) to
+ * d+1, in a typed array. It used to be a copy of a Map of every diagonal so
+ * far, per step: for a chapter rewritten wholesale that was hundreds of
+ * megabytes and seconds of a blocked server.
  */
-export function diffLines(before: string[], after: string[]): Edit[] {
+export function diffLines(before: string[], after: string[], maxDistance = MAX_EDIT_DISTANCE): Edit[] {
   const n = before.length;
   const m = after.length;
 
@@ -127,19 +132,20 @@ export function diffLines(before: string[], after: string[]): Edit[] {
   if (n === 0) return after.map((line) => ({ type: "add" as const, line }));
   if (m === 0) return before.map((line) => ({ type: "remove" as const, line }));
 
-  const max = Math.min(n + m, MAX_EDIT_DISTANCE);
-  const v = new Map<number, number>([[1, 0]]);
-  const trace: Map<number, number>[] = [];
+  const max = Math.min(n + m, maxDistance);
+  // v[k + offset] is the furthest x reached on diagonal k; unset reads as 0.
+  const offset = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace: Int32Array[] = [];
 
   for (let d = 0; d <= max; d++) {
-    trace.push(new Map(v));
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
 
     for (let k = -d; k <= d; k += 2) {
       // Extend downward (an insertion) when that reaches further, otherwise
       // rightward (a deletion).
-      const down =
-        k === -d || (k !== d && (v.get(k - 1) ?? 0) < (v.get(k + 1) ?? 0));
-      let x = down ? v.get(k + 1) ?? 0 : (v.get(k - 1) ?? 0) + 1;
+      const down = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
+      let x = down ? v[offset + k + 1] : v[offset + k - 1] + 1;
       let y = x - k;
 
       // Follow the diagonal for as long as the lines match: those are free.
@@ -147,7 +153,7 @@ export function diffLines(before: string[], after: string[]): Edit[] {
         x++;
         y++;
       }
-      v.set(k, x);
+      v[offset + k] = x;
 
       if (x >= n && y >= m) return backtrack(trace, before, after);
     }
@@ -161,7 +167,7 @@ export function diffLines(before: string[], after: string[]): Edit[] {
 }
 
 function backtrack(
-  trace: Map<number, number>[],
+  trace: Int32Array[],
   before: string[],
   after: string[]
 ): Edit[] {
@@ -170,13 +176,14 @@ function backtrack(
   let y = after.length;
 
   for (let d = trace.length - 1; d >= 0; d--) {
-    const v = trace[d];
+    // trace[d] covers diagonals -(d+1) .. d+1.
+    const snapshot = trace[d];
+    const at = (diagonal: number) => snapshot[diagonal + d + 1];
     const k = x - y;
 
-    const down =
-      k === -d || (k !== d && (v.get(k - 1) ?? 0) < (v.get(k + 1) ?? 0));
+    const down = k === -d || (k !== d && at(k - 1) < at(k + 1));
     const prevK = down ? k + 1 : k - 1;
-    const prevX = v.get(prevK) ?? 0;
+    const prevX = at(prevK);
     const prevY = prevX - prevK;
 
     while (x > prevX && y > prevY) {

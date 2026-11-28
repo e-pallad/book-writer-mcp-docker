@@ -21,8 +21,12 @@ export interface Placeholder {
 // or a space: [TK], [TK: Name], [TODO Hafen], [RECHERCHE: Gezeiten 1997].
 // Only these words open a marker, so an ordinary bracket in prose — "[sic]",
 // a stage direction — is left alone.
+// The note is everything up to "]", trimmed in code. Skipping its leading
+// blanks in the pattern ("[:\s]\s*([^\]]*)") made the two parts compete for
+// the same characters: quadratic on an unclosed "[TODO" before a long run of
+// blanks.
 const BRACKETED =
-  /\[(TK|TODO|FIXME|RECHERCHE|PRÜFEN|PRUEFEN|CHECK|XXX)(?:[:\s]\s*([^\]]*))?\]/giu;
+  /\[(TK|TODO|FIXME|RECHERCHE|PRÜFEN|PRUEFEN|CHECK|XXX)(?:[:\s]([^\]]*))?\]/giu;
 
 // A bare TK, the journalist's "to come": capitals, a word of its own. "TK" in
 // the middle of a German compound or a lowercase "tk" is not one.

@@ -18,6 +18,18 @@ import { OAuthStore, randomSecret, secretsMatch } from "./store";
 const CODE_TTL_MS = 10 * 60 * 1000;
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 const PENDING_TTL_MS = 10 * 60 * 1000;
+// A refresh token is replaced on every use; one left unused this long is dropped.
+const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+// The passphrase is typed by a person, so it is short enough to guess. Each
+// login gets a few tries, and the server as a whole a few dozen per window —
+// counted globally, not per address, because the address comes from a
+// forwarding header a direct client can set to anything. A flood of wrong
+// guesses therefore locks out the owner too, for one window; that is the
+// price of not letting it reach the passphrase.
+const MAX_ATTEMPTS_PER_LOGIN = 5;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILURES_PER_WINDOW = 20;
 
 export const CONSENT_PATH = "/authorize/consent";
 
@@ -30,6 +42,7 @@ interface PendingAuthorization {
   state?: string;
   resource?: string;
   expiresAt: number;
+  failedAttempts: number;
 }
 
 function escapeHtml(value: string): string {
@@ -51,6 +64,8 @@ export class BookOAuthProvider implements OAuthServerProvider {
   private readonly resourceUrl: string;
   // Held in memory only: an interrupted login is meant to be restarted.
   private readonly pending = new Map<string, PendingAuthorization>();
+  // When each recent wrong passphrase was entered, oldest first.
+  private failures: number[] = [];
 
   constructor(options: { store: OAuthStore; passphrase: string; resourceUrl: string }) {
     this.store = options.store;
@@ -77,6 +92,7 @@ export class BookOAuthProvider implements OAuthServerProvider {
     res: Response
   ): Promise<void> {
     this.prunePending();
+    this.store.pruneExpired();
 
     const authId = randomUUID();
     this.pending.set(authId, {
@@ -88,10 +104,10 @@ export class BookOAuthProvider implements OAuthServerProvider {
       state: params.state,
       resource: params.resource?.href,
       expiresAt: Date.now() + PENDING_TTL_MS,
+      failedAttempts: 0,
     });
 
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.send(this.renderLoginPage(authId, client.client_name || client.client_id));
+    this.sendPage(res, 200, this.renderLoginPage(authId, this.pending.get(authId)!));
   }
 
   /**
@@ -106,16 +122,39 @@ export class BookOAuthProvider implements OAuthServerProvider {
     const record = this.pending.get(authId);
     if (!record || record.expiresAt <= Date.now()) {
       this.pending.delete(authId);
-      res.status(400).setHeader("Content-Type", "text/html; charset=utf-8");
-      res.send(
+      this.sendPage(
+        res,
+        400,
         this.renderMessagePage("This login has expired. Start the connection again from Claude.")
       );
       return;
     }
 
+    const now = Date.now();
+    this.failures = this.failures.filter((at) => at > now - FAILURE_WINDOW_MS);
+    if (this.failures.length >= MAX_FAILURES_PER_WINDOW) {
+      res.setHeader("Retry-After", String(Math.ceil((this.failures[0] + FAILURE_WINDOW_MS - now) / 1000)));
+      this.sendPage(
+        res,
+        429,
+        this.renderMessagePage("Too many wrong passphrases. Wait a few minutes, then start the connection again.")
+      );
+      return;
+    }
+
     if (!secretsMatch(passphrase, this.passphrase)) {
-      res.status(401).setHeader("Content-Type", "text/html; charset=utf-8");
-      res.send(this.renderLoginPage(authId, record.clientName, "Incorrect passphrase."));
+      this.failures.push(now);
+      record.failedAttempts++;
+      if (record.failedAttempts >= MAX_ATTEMPTS_PER_LOGIN) {
+        this.pending.delete(authId);
+        this.sendPage(
+          res,
+          401,
+          this.renderMessagePage("Too many wrong passphrases for this login. Start the connection again from Claude.")
+        );
+        return;
+      }
+      this.sendPage(res, 401, this.renderLoginPage(authId, record, "Incorrect passphrase."));
       return;
     }
 
@@ -190,6 +229,9 @@ export class BookOAuthProvider implements OAuthServerProvider {
     if (!record || record.clientId !== client.client_id) {
       throw new InvalidGrantError("Unknown or revoked refresh token");
     }
+    if (record.expiresAt && record.expiresAt * 1000 <= Date.now()) {
+      throw new InvalidGrantError("Refresh token has expired");
+    }
     if (resource && record.resource && resource.href !== record.resource) {
       throw new InvalidGrantError("Resource does not match the original grant");
     }
@@ -239,7 +281,12 @@ export class BookOAuthProvider implements OAuthServerProvider {
 
     try {
       this.store.saveAccessToken(accessToken, { clientId, scopes, resource, expiresAt });
-      this.store.saveRefreshToken(refreshToken, { clientId, scopes, resource });
+      this.store.saveRefreshToken(refreshToken, {
+        clientId,
+        scopes,
+        resource,
+        expiresAt: Math.floor(Date.now() / 1000) + REFRESH_TOKEN_TTL_SECONDS,
+      });
     } catch (error) {
       throw new ServerError(`Could not persist tokens: ${(error as Error).message}`);
     }
@@ -262,11 +309,34 @@ export class BookOAuthProvider implements OAuthServerProvider {
     }
   }
 
-  private renderLoginPage(authId: string, clientName: string, error?: string): string {
+  /**
+   * The login pages must not be framed (clickjacking the passphrase form) or
+   * cached (the form carries a live login id).
+   */
+  private sendPage(res: Response, status: number, html: string): void {
+    res.status(status);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    res.send(html);
+  }
+
+  private renderLoginPage(authId: string, record: PendingAuthorization, error?: string): string {
     const errorBlock = error ? `<p class="error">${escapeHtml(error)}</p>` : "";
+    // The client name is whatever the client registered with, so it proves
+    // nothing. Where the code is sent does: show it, so a lookalike client
+    // with a stranger's redirect address stands out.
+    let destination = record.redirectUri;
+    try {
+      destination = new URL(record.redirectUri).host || record.redirectUri;
+    } catch {
+      // Not a URL the SDK would have accepted; show it as given.
+    }
     return this.page(`
       <h1>Connect to your book</h1>
-      <p><strong>${escapeHtml(clientName)}</strong> is asking to use your book-writer-mcp server.</p>
+      <p><strong>${escapeHtml(record.clientName)}</strong> is asking to use your book-writer-mcp server.</p>
+      <p class="destination">Access will be sent to <strong>${escapeHtml(destination)}</strong>. Only continue if that is the app you are connecting.</p>
       ${errorBlock}
       <form method="post" action="${CONSENT_PATH}">
         <input type="hidden" name="auth_id" value="${escapeHtml(authId)}" />
@@ -301,6 +371,7 @@ export class BookOAuthProvider implements OAuthServerProvider {
   button { width: 100%; margin-top: 1rem; padding: 0.625rem; font-size: 1rem; font-weight: 600;
            border: 0; border-radius: 6px; background: #4338ca; color: #fff; cursor: pointer; }
   .error { color: #b91c1c; font-size: 0.875rem; }
+  .destination { font-size: 0.875rem; }
 </style>
 </head>
 <body><main>${body}</main></body>

@@ -15,6 +15,9 @@ import {
   renameChapterFile,
   trashChapterFile,
   trashedChapterIds,
+  chapterFileIds,
+  chapterFileExists,
+  projectExists,
   getProjectPaths,
 } from "../storage/filestore";
 import { ChapterMeta, Registry } from "../storage/schema";
@@ -26,6 +29,7 @@ import { recordWords, saveChapterContent } from "../storage/writing-log";
 import { findPlaceholders } from "../utils/placeholders";
 import { chaptersInOrder, requireProject, resolveChapter } from "../storage/chapters";
 import { assembleBook } from "../export/assemble";
+import { atxHeadingText } from "../utils/markdown";
 import { entries, entryByTitle, entryMatches } from "../outline/link";
 import { measureExtent } from "../export/normseite";
 import { isValidLanguageTag, rulesFor, supportedLanguages } from "../lang";
@@ -43,7 +47,11 @@ export { resolveChapter, requireProject } from "../storage/chapters";
 // project from before the counter, the chapters and the trash set its start.
 function reserveChapterNumber(registry: Registry): number {
   let highest = Math.max((registry.nextChapterNumber ?? 1) - 1, 0);
-  const ids = [...registry.chapters.map((c) => c.id), ...trashedChapterIds().map((t) => t.id)];
+  const ids = [
+    ...registry.chapters.map((c) => c.id),
+    ...trashedChapterIds().map((t) => t.id),
+    ...chapterFileIds(),
+  ];
   for (const id of ids) {
     const match = /^ch-(\d+)$/.exec(id);
     if (match) highest = Math.max(highest, parseInt(match[1], 10));
@@ -68,7 +76,9 @@ function chapterFilename(id: string, title: string): string {
 
 // The first ATX heading of a chapter file. "## Scene" does not match: after the
 // optional indent the next character must be the only "#".
-const H1_PATTERN = /^[ \t]{0,3}#[ \t]+(.+?)[ \t]*#*[ \t]*$/m;
+// The closing hashes are trimmed in code (atxHeadingText); see HEADING in
+// utils/markdown.ts for why the pattern does not match them itself.
+const H1_PATTERN = /^[ \t]{0,3}#[ \t]+([^\n]*)$/m;
 
 // The exported manuscript is built from the chapter files, not from the
 // registry, so a rename that only touched the registry would still export the
@@ -82,7 +92,7 @@ function retitleContent(
 ): { content: string; headingUpdated: boolean } {
   const match = H1_PATTERN.exec(content);
   if (!match) return { content, headingUpdated: false };
-  if (normalizeForCompare(match[1]) !== normalizeForCompare(oldTitle)) {
+  if (normalizeForCompare(atxHeadingText(match[1])) !== normalizeForCompare(oldTitle)) {
     return { content, headingUpdated: false };
   }
 
@@ -93,7 +103,8 @@ function retitleContent(
       content.slice(0, start) +
       // A function replacement: a title containing "$&" or "$1" would
       // otherwise be read as a replacement pattern.
-      heading.replace(/#[ \t]+.*$/, () => `# ${newTitle}`) +
+      // The line's own ending (a "\r" in a CRLF file) is kept.
+      heading.replace(/#[ \t]+[^\r\n]*/, () => `# ${newTitle}`) +
       content.slice(start + heading.length),
     headingUpdated: true,
   };
@@ -253,9 +264,21 @@ async function applyTitle(
     );
   }
 
-  const outlineRenamed = options.updateOutline
-    ? await renameInOutline(chapter, oldTitle, trimmed)
-    : false;
+  // The outline is the last step and the one that can fail (an unreadable
+  // outline.json). The file has been renamed by then, and the registry is
+  // only saved if this whole call succeeds — so on failure the file goes back
+  // to its old name and heading, or the registry would point at a file that
+  // is no longer there and the next update would orphan the prose.
+  let outlineRenamed = false;
+  try {
+    outlineRenamed = options.updateOutline ? await renameInOutline(chapter, oldTitle, trimmed) : false;
+  } catch (error) {
+    if (fileRenamed) renameChapterFile(newFilename, oldFilename);
+    if (headingUpdated) writeChapterFile(oldFilename, content);
+    chapter.filename = oldFilename;
+    chapter.title = oldTitle;
+    throw error;
+  }
 
   return {
     warnings,
@@ -316,6 +339,17 @@ export function registerManuscriptTools(server: ToolServer): void {
       brief: briefSchema,
     },
     async ({ title, author, genre, targetWordCount, language, brief }) => {
+      // initProject writes a fresh registry, story bible, timeline and
+      // outline: on an existing book that empties the chapter list, the cast
+      // and the plan, and the next chapter created reuses ids and file names.
+      if (projectExists()) {
+        throw new BookMCPError(
+          "This folder already holds a book project; book_init would replace its chapter list, story bible, timeline and outline. To change the title, author, genre, target or language use book_project_update. To start a different book, use an empty folder."
+        );
+      }
+      if (!Number.isFinite(targetWordCount) || targetWordCount <= 0) {
+        throw new BookMCPError("targetWordCount must be a positive number of words.");
+      }
       if (!isValidLanguageTag(language)) {
         throw new BookMCPError(
           `"${language}" is not a language tag. Use a BCP 47 tag such as "de", "en" or "en-GB".`
@@ -419,13 +453,19 @@ export function registerManuscriptTools(server: ToolServer): void {
           ...(part?.trim() ? { part: part.trim() } : {}),
           ...(numbered === false ? { numbered: false } : {}),
         };
-        saveChapterContent(registry, meta, chapterContent);
-
-        registry.chapters.push(meta);
-        registry.chapters.sort((a, b) => a.order - b.order);
+        // The id is fresh, so a file by this name belongs to no chapter — but
+        // it is someone's prose, and it is not written over.
+        if (chapterFileExists(filename)) {
+          throw new BookMCPError(
+            `chapters/${filename} already exists and belongs to no chapter in the registry. Move or rename it, then create the chapter again; nothing was changed.`
+          );
+        }
 
         // Link the plan entry this chapter was written from: the one named,
-        // or an unlinked one with the same title. Registry, then outline.
+        // or an unlinked one with the same title. Done before the chapter file
+        // is written, because it is the step that can fail (an unreadable
+        // outline); the other way round a failure left a chapter file behind
+        // that the registry, never saved, did not know about.
         const planTitle = plannedTitle ?? trimmedTitle;
         const found = await updateOutlineIfPresent((outline) => {
           for (const act of outline.acts) {
@@ -439,6 +479,10 @@ export function registerManuscriptTools(server: ToolServer): void {
           return false;
         });
         linkedToOutline = found ? planTitle : null;
+
+        saveChapterContent(registry, meta, chapterContent);
+        registry.chapters.push(meta);
+        registry.chapters.sort((a, b) => a.order - b.order);
       });
 
       return writeReply(
@@ -598,6 +642,15 @@ export function registerManuscriptTools(server: ToolServer): void {
         // more often a partial text sent by mistake than a deliberate cut.
         // Checked before anything below renames or writes, so a refusal
         // leaves the chapter exactly as it was.
+        // A registered chapter with words whose file is gone was moved or
+        // renamed outside this server. Its file reads as empty, so the shrink
+        // check below would wave anything through, and the write would start
+        // a new file while the real prose sits elsewhere unnoticed.
+        if (content !== undefined && chapter.wordCount > 0 && !chapterFileExists(chapter.filename)) {
+          throw new BookMCPError(
+            `chapters/${chapter.filename} is missing, though the registry counts ${chapter.wordCount} words for "${chapter.title}". Find the file in chapters/ and put it back under that name before writing; nothing was changed.`
+          );
+        }
         if (content !== undefined && !confirmShrink) {
           const refused = shrinkRefusal(
             chapter,

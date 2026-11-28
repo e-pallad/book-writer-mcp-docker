@@ -20,6 +20,7 @@ import { measureExtent } from "../export/normseite";
 import { buildDocx, layoutFor } from "../export/docx";
 import { buildExpose } from "../publishing/expose";
 import { briefSchema, writeReply } from "./brief";
+import { resolveOutputPath } from "../storage/output";
 
 function jsonResult(payload: unknown) {
   return {
@@ -150,7 +151,7 @@ export function registerConceptTools(server: ToolServer): void {
     "book_expose_generate",
     "Write an exposé (book proposal) for agencies and publishers in the book's language: title and facts with the extent in Normseiten, pitch, premise (or, for non-fiction, the argument and what the reader takes away), themes, synopsis from the chapter synopses, cast, comparable titles, the author — and optionally a sample of the first chapters as a submission manuscript. Anything the project does not know yet is marked [TODO: …] in the text and listed in the reply.",
     {
-      outputPath: z.string().optional().describe("Where to write the exposé (default: ./expose.md)"),
+      outputPath: z.string().optional().describe("Where to write the exposé (a file inside the project folder, relative to it; default: expose.md)"),
       includeSample: z
         .boolean()
         .optional()
@@ -218,7 +219,7 @@ export function registerConceptTools(server: ToolServer): void {
           : undefined,
       });
 
-      const outPath = outputPath || path.join(projectDir, "expose.md");
+      const outPath = resolveOutputPath(outputPath, "expose.md", [".md", ".markdown", ".txt"]);
       fs.writeFileSync(outPath, expose.markdown, "utf-8");
 
       return jsonResult({

@@ -157,17 +157,21 @@ const NAMED_ENTITIES: Record<string, string> = {
   deg: "°",
 };
 
+// A numeric entity beyond Unicode, or naming half a surrogate pair, is left as
+// written rather than throwing (String.fromCodePoint raises a RangeError) or
+// producing malformed text.
+function codePoint(value: number, original: string): string {
+  if (!Number.isFinite(value) || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return original;
+  return String.fromCodePoint(value);
+}
+
 // Text scraped out of HTML attributes arrives entity-encoded, so a profile
 // would otherwise be stored as "Gesch&auml;ftsf&uuml;hrer".
 export function decodeHtmlEntities(value: string): string {
   return toNFC(
     value
-      .replace(/&#x([0-9a-f]+);/gi, (_match, hex) =>
-        String.fromCodePoint(parseInt(hex, 16))
-      )
-      .replace(/&#(\d+);/g, (_match, dec) =>
-        String.fromCodePoint(parseInt(dec, 10))
-      )
+      .replace(/&#x([0-9a-f]+);/gi, (match, hex) => codePoint(parseInt(hex, 16), match))
+      .replace(/&#(\d+);/g, (match, dec) => codePoint(parseInt(dec, 10), match))
       .replace(/&([a-z]+);/gi, (match, name) => NAMED_ENTITIES[name] ?? match)
   );
 }

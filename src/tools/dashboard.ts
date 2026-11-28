@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { collectDashboard } from "../dashboard/collect";
 import { renderDashboard } from "../dashboard/render";
+import { resolveOutputPath } from "../storage/output";
 
 export function registerDashboardTools(server: ToolServer): void {
   server.tool(
@@ -54,16 +55,13 @@ export function registerDashboardTools(server: ToolServer): void {
       outputPath: z
         .string()
         .optional()
-        .describe("Output file path (default: ./dashboard.html)"),
+        .describe("Output file path (a file inside the project folder, relative to it; default: dashboard.html)"),
     },
     async ({ outputPath }) => {
       const data = collectDashboard();
       const html = renderDashboard(data);
 
-      const outPath =
-        outputPath ||
-        path.join(process.env.BOOK_PROJECT_DIR || process.cwd(), "dashboard.html");
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      const outPath = resolveOutputPath(outputPath, "dashboard.html", [".html", ".htm"]);
       fs.writeFileSync(outPath, html, "utf-8");
 
       return {

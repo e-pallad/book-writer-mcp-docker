@@ -29,6 +29,13 @@ const authDebug = process.env.MCP_DEBUG_AUTH === "1";
 
 // One transport per MCP session, keyed by the session id issued on initialize.
 const transports: Record<string, StreamableHTTPServerTransport> = {};
+// When each session last sent a request. Connectors rarely send DELETE, so
+// without a sweep every conversation would leave a server instance behind
+// until the next restart. A swept session costs the client nothing: its id is
+// then unknown, and an unknown id is answered statelessly (see below).
+const lastSeen: Record<string, number> = {};
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+const SESSION_SWEEP_MS = 5 * 60 * 1000;
 
 function sendError(
   res: Response,
@@ -47,9 +54,11 @@ function sendError(
 function hasValidStaticToken(req: Request): boolean {
   if (!authToken) return false;
   const header = req.headers.authorization;
-  if (!header || !header.startsWith("Bearer ")) return false;
+  // The scheme is case-insensitive (RFC 7235): "bearer" is as good as "Bearer".
+  const match = header ? /^bearer\s+(.+)$/i.exec(header) : null;
+  if (!match) return false;
 
-  const provided = createHash("sha256").update(header.slice(7).trim()).digest();
+  const provided = createHash("sha256").update(match[1].trim()).digest();
   const expected = createHash("sha256").update(authToken).digest();
   return timingSafeEqual(provided, expected);
 }
@@ -59,12 +68,14 @@ async function createSession(): Promise<StreamableHTTPServerTransport> {
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: (sessionId) => {
       transports[sessionId] = transport;
+      lastSeen[sessionId] = Date.now();
     },
   });
 
   transport.onclose = () => {
     if (transport.sessionId) {
       delete transports[transport.sessionId];
+      delete lastSeen[transport.sessionId];
     }
   };
 
@@ -122,6 +133,7 @@ function declareUtf8ContentType(res: Response): void {
 async function handleMcpRequest(req: Request, res: Response): Promise<void> {
   const sessionId = req.headers["mcp-session-id"] as string | undefined;
   declareUtf8ContentType(res);
+  if (sessionId && transports[sessionId]) lastSeen[sessionId] = Date.now();
 
   if (req.method === "POST") {
     let transport = sessionId ? transports[sessionId] : undefined;
@@ -273,10 +285,19 @@ function main() {
     sendError(res, 404, -32002, "Not found");
   });
 
-  app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error("Error handling MCP request:", error);
+  app.use((error: Error & { status?: number; expose?: boolean; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+    // The message only: a body-parser error carries the raw request body,
+    // which is manuscript text and does not belong in the container log.
+    console.error("Error handling MCP request:", error.type ?? error.name, error.message);
     if (res.headersSent) {
       res.end();
+      return;
+    }
+    // Client errors body-parser marks as safe to show: malformed JSON (400),
+    // a body over the limit (413), a wrong charset (415).
+    if (error.expose && error.status && error.status >= 400 && error.status < 500) {
+      const parseError = error.type === "entity.parse.failed";
+      sendError(res, error.status, parseError ? -32700 : -32600, parseError ? "Parse error" : error.message);
       return;
     }
     sendError(res, 500, -32603, "Internal server error");
@@ -306,7 +327,16 @@ function main() {
     }
   });
 
+  const sweep = setInterval(() => {
+    const cutoff = Date.now() - SESSION_IDLE_MS;
+    for (const [id, at] of Object.entries(lastSeen)) {
+      if (at < cutoff) void transports[id]?.close();
+    }
+  }, SESSION_SWEEP_MS);
+  sweep.unref();
+
   const shutdown = async () => {
+    clearInterval(sweep);
     for (const transport of Object.values(transports)) {
       await transport.close();
     }
