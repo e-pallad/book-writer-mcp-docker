@@ -46,7 +46,10 @@ const text = (xml) => [...xml.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((m) => 
 
 test("the page holds exactly 60 characters and 30 lines", () => {
   const textWidth = 11906 - NORMSEITE.marginLeft - NORMSEITE.marginRight;
-  assert.equal(textWidth, 60 * 144, "60 Courier New characters at 12 pt");
+  // Courier New at 12 pt advances 1229/2048 em = 144.02 twips per character.
+  const advance = (1229 / 2048) * 240;
+  assert.ok(textWidth >= 60 * advance, "60 Courier New characters at 12 pt fit");
+  assert.ok(textWidth < 61 * advance, "a 61st does not");
   const textHeight = 16838 - NORMSEITE.marginTop - NORMSEITE.marginBottom;
   assert.ok(30 * NORMSEITE.lineTwips <= textHeight, "30 lines fit");
   assert.ok(31 * NORMSEITE.lineTwips > textHeight, "a 31st does not");

@@ -16,6 +16,7 @@ import { labelsFor, projectLanguage } from "../lang";
 import { Labels } from "../lang/types";
 import { leadingHeadingText, stripLeadingHeading } from "../utils/markdown";
 import { chaptersInOrder } from "../storage/chapters";
+import { bookAuthor } from "../publishing/author-name";
 import { RenderedMatter, renderMatter } from "./matter";
 import { findPlaceholders, placeholderWarning } from "../utils/placeholders";
 
@@ -112,9 +113,9 @@ export function assembleBook(
 
   const style = registry.chapterNumbering ?? "none";
   const numbers = chapterNumbers(registry);
+  const parts = partNumbers(registry);
   const body: (PartItem | ChapterItem)[] = [];
   let currentPart: string | null = null;
-  let partCount = 0;
   let chapterCount = 0;
 
   for (const chapter of chapters) {
@@ -128,11 +129,11 @@ export function assembleBook(
 
     const part = chapter.part?.trim() || null;
     if (part && part !== currentPart) {
-      partCount++;
+      const partNumber = parts.get(chapter.id) ?? 1;
       body.push({
         kind: "part",
-        number: partCount,
-        label: SELF_LABELLED_PART.test(part) ? null : labels.part(partCount),
+        number: partNumber,
+        label: SELF_LABELLED_PART.test(part) ? null : labels.part(partNumber),
         title: part,
       });
     }
@@ -168,7 +169,7 @@ export function assembleBook(
   return {
     title: registry.title,
     subtitle: metadata?.subtitle,
-    author: options.author ?? registry.author,
+    author: options.author ?? bookAuthor(registry),
     genre: registry.genre,
     language,
     labels,
@@ -179,6 +180,24 @@ export function assembleBook(
     chapterCount,
     warnings,
   };
+}
+
+/**
+ * The number of the part each chapter is in, counted over the whole book like
+ * the chapter numbers: an export that leaves out the drafts of part one still
+ * calls part two "Zweiter Teil" and its chapters "Kapitel 4" onward.
+ */
+function partNumbers(registry: Registry): Map<string, number> {
+  const result = new Map<string, number>();
+  let current: string | null = null;
+  let count = 0;
+  for (const chapter of chaptersInOrder(registry)) {
+    const part = chapter.part?.trim() || null;
+    if (part && part !== current) count++;
+    current = part;
+    if (part) result.set(chapter.id, count);
+  }
+  return result;
 }
 
 /** A chapter's name as a contents entry: "Kapitel 3: Der Kai" or "Der Kai". */

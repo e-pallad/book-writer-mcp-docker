@@ -11,6 +11,7 @@ const CHAR_TWIPS = 144;
 const CHARS_PER_LINE = 60;
 const LINES_PER_PAGE = 30;
 const INDENT_CHARS = 3;
+const LINE_SLACK_TWIPS = 20;
 
 // A4, 2.5 cm top, bottom and left; the right margin is whatever leaves exactly
 // sixty characters. The line pitch fits thirty lines and not a thirty-first.
@@ -23,7 +24,10 @@ export const NORMSEITE = {
   charsPerLine: CHARS_PER_LINE,
   linesPerPage: LINES_PER_PAGE,
   marginLeft: MARGIN,
-  marginRight: A4_WIDTH - MARGIN - CHARS_PER_LINE * CHAR_TWIPS,
+  // Courier New's advance is 1229/2048 em, 144.02 twips at 12 pt, so sixty
+  // characters need a hair more than 60 × 144: without the slack Word can
+  // wrap a full line at fifty-nine.
+  marginRight: A4_WIDTH - MARGIN - CHARS_PER_LINE * CHAR_TWIPS - LINE_SLACK_TWIPS,
   marginTop: MARGIN,
   marginBottom: MARGIN,
   lineTwips: Math.floor(TEXT_HEIGHT / LINES_PER_PAGE),
@@ -100,6 +104,13 @@ export interface Extent {
  * words wrapped at sixty characters. Front and back matter are not counted,
  * as they are not in a quoted extent.
  */
+/** The plain text of every block, the paragraphs of a quote (and of a quote in a quote) included. */
+function blockTexts(blocks: Block[]): string[] {
+  return blocks.flatMap((b) =>
+    b.type === "blockquote" ? blockTexts(b.blocks) : "text" in b ? [plainText(b.text)] : []
+  );
+}
+
 export function measureExtent(book: AssembledBook): Extent {
   let normPages = 0;
   let words = 0;
@@ -118,7 +129,7 @@ export function measureExtent(book: AssembledBook): Extent {
       blockLines(blocks);
     normPages += Math.ceil(lines / LINES_PER_PAGE);
 
-    const text = [item.heading, ...blocks.map((b) => ("text" in b ? plainText(b.text) : ""))].join(" ");
+    const text = [item.heading, ...blockTexts(blocks)].join(" ");
     words += text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
     characters += text.replace(/\s+/g, " ").trim().length;
   }

@@ -19,7 +19,7 @@
 
 import { LanguageRules } from "../lang/types";
 import { AiPatternLimits } from "../storage/schema";
-import { condense } from "../utils/match";
+import { condense, safeSlice } from "../utils/match";
 import { paragraphNumbersAt } from "../utils/text";
 import { countWords } from "../utils/wordcount";
 
@@ -84,7 +84,7 @@ function hitsOf(prose: string, found: { index: number; match: string }[]): AiPat
     paragraph: paragraphs[i],
     match: f.match,
     context: condense(
-      prose.slice(Math.max(0, f.index - CONTEXT), f.index + f.match.length + CONTEXT)
+      safeSlice(prose, f.index - CONTEXT, f.index + f.match.length + CONTEXT)
     ).trim(),
   }));
 }

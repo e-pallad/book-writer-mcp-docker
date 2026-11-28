@@ -14,6 +14,7 @@ import {
   Header,
   HeadingLevel,
   IParagraphOptions,
+  IRunOptions,
   LineRuleType,
   Packer,
   PageNumber,
@@ -21,10 +22,25 @@ import {
   TabStopType,
   TextRun,
 } from "docx";
-import { Block, inlineRuns, parseBlocks } from "../utils/markdown";
+import { Block, inlineRuns, parseBlocks, stripXmlIllegal } from "../utils/markdown";
 import { AssembledBook, chapterEntry, partEntry } from "./assemble";
 import { RenderedMatter } from "./matter";
 import { NORMSEITE } from "./normseite";
+
+/**
+ * A TextRun with the characters XML cannot carry removed. The docx package
+ * escapes &, < and > but passes control characters through, and one form feed
+ * pasted from a word processor made document.xml unparseable.
+ */
+class SafeTextRun extends TextRun {
+  constructor(options: string | IRunOptions) {
+    super(
+      typeof options === "string"
+        ? stripXmlIllegal(options)
+        : { ...options, ...(typeof options.text === "string" ? { text: stripXmlIllegal(options.text) } : {}) }
+    );
+  }
+}
 
 export type DocxPreset = "book" | "normseite" | "standard_manuscript";
 
@@ -178,7 +194,7 @@ export function layoutFor(request: LayoutRequest): DocxLayout {
 function runs(text: string): TextRun[] {
   return inlineRuns(text).map(
     (run) =>
-      new TextRun({
+      new SafeTextRun({
         text: run.text,
         ...(run.bold ? { bold: true } : {}),
         ...(run.italic ? { italics: true } : {}),
@@ -256,7 +272,7 @@ class Builder {
           this.add({
             alignment: AlignmentType.CENTER,
             ...(manuscript ? {} : { spacing: { before: 240, after: 240 } }),
-            children: [new TextRun(this.layout.sceneBreak)],
+            children: [new SafeTextRun(this.layout.sceneBreak)],
           });
           if (manuscript) this.blankLine();
           flush = !manuscript;
@@ -325,22 +341,22 @@ class Builder {
           index === 0 && sheet.extent
             ? {
                 tabStops: [{ type: TabStopType.RIGHT, position: textWidth }],
-                children: [new TextRun(line), new TextRun(`\t${sheet.extent}`)],
+                children: [new SafeTextRun(line), new SafeTextRun(`\t${sheet.extent}`)],
               }
-            : { children: [new TextRun(line)] }
+            : { children: [new SafeTextRun(line)] }
         )
       );
       this.add({
         alignment: AlignmentType.CENTER,
         spacing: { before: layout.chapterSink * 2 },
-        children: [new TextRun(book.title.toUpperCase())],
+        children: [new SafeTextRun(book.title.toUpperCase())],
       });
-      if (book.subtitle) this.add({ alignment: AlignmentType.CENTER, children: [new TextRun(book.subtitle)] });
+      if (book.subtitle) this.add({ alignment: AlignmentType.CENTER, children: [new SafeTextRun(book.subtitle)] });
       if (book.genre && layout.preset === "normseite") {
-        this.add({ alignment: AlignmentType.CENTER, children: [new TextRun(book.genre)] });
+        this.add({ alignment: AlignmentType.CENTER, children: [new SafeTextRun(book.genre)] });
       }
       this.blankLine();
-      this.add({ alignment: AlignmentType.CENTER, children: [new TextRun(`${book.labels.by} ${book.author}`)] });
+      this.add({ alignment: AlignmentType.CENTER, children: [new SafeTextRun(`${book.labels.by} ${book.author}`)] });
       return;
     }
 
@@ -348,21 +364,21 @@ class Builder {
       new Paragraph({
         alignment: AlignmentType.CENTER,
         spacing: { before: 4000 },
-        children: [new TextRun({ text: book.title, bold: true, size: halfPoints + 16 })],
+        children: [new SafeTextRun({ text: book.title, bold: true, size: halfPoints + 16 })],
       }),
       ...(book.subtitle
         ? [
             new Paragraph({
               alignment: AlignmentType.CENTER,
               spacing: { before: 240 },
-              children: [new TextRun({ text: book.subtitle, size: halfPoints + 6 })],
+              children: [new SafeTextRun({ text: book.subtitle, size: halfPoints + 6 })],
             }),
           ]
         : []),
       new Paragraph({
         alignment: AlignmentType.CENTER,
         spacing: { before: 400 },
-        children: [new TextRun({ text: `${book.labels.by} ${book.author}`, size: halfPoints + 4 })],
+        children: [new SafeTextRun({ text: `${book.labels.by} ${book.author}`, size: halfPoints + 4 })],
       })
     );
   }
@@ -372,7 +388,7 @@ class Builder {
     this.add({
       heading: HeadingLevel.HEADING_1,
       pageBreakBefore: true,
-      children: [new TextRun(book.labels.contents)],
+      children: [new SafeTextRun(book.labels.contents)],
     });
     const entry = (text: string, indent = false) =>
       this.add({ ...(indent ? { indent: { left: QUOTE_INDENT } } : {}), children: runs(text) });
@@ -402,7 +418,7 @@ class Builder {
             alignment: AlignmentType.CENTER,
             pageBreakBefore: true,
             spacing: { before: layout.chapterSink * 2, after: 240 },
-            children: [new TextRun(item.label)],
+            children: [new SafeTextRun(item.label)],
           });
         }
         this.add({
@@ -422,7 +438,7 @@ class Builder {
           pageBreakBefore: true,
           alignment: AlignmentType.CENTER,
           spacing: { before: layout.chapterSink, after: layout.preset === "book" ? 120 : 0 },
-          children: [new TextRun(item.label)],
+          children: [new SafeTextRun(item.label)],
         });
       }
       this.add({
@@ -438,7 +454,7 @@ class Builder {
 
     if (layout.endMark) {
       this.blankLine();
-      this.add({ alignment: AlignmentType.CENTER, children: [new TextRun(layout.endMark)] });
+      this.add({ alignment: AlignmentType.CENTER, children: [new SafeTextRun(layout.endMark)] });
     }
   }
 }
@@ -480,8 +496,8 @@ export async function buildDocx(book: AssembledBook, layout: DocxLayout): Promis
           new Paragraph({
             alignment: AlignmentType.RIGHT,
             children: [
-              new TextRun(`${layout.runningHead} / `),
-              new TextRun({ children: [PageNumber.CURRENT] }),
+              new SafeTextRun(`${layout.runningHead} / `),
+              new SafeTextRun({ children: [PageNumber.CURRENT] }),
             ],
           }),
         ],
@@ -489,8 +505,8 @@ export async function buildDocx(book: AssembledBook, layout: DocxLayout): Promis
     : null;
 
   const doc = new Document({
-    creator: book.author,
-    title: book.title,
+    creator: stripXmlIllegal(book.author),
+    title: stripXmlIllegal(book.title),
     styles: {
       default: {
         document: {
@@ -530,7 +546,7 @@ export async function buildDocx(book: AssembledBook, layout: DocxLayout): Promis
                 children: [
                   new Paragraph({
                     alignment: AlignmentType.CENTER,
-                    children: [new TextRun({ children: [PageNumber.CURRENT] })],
+                    children: [new SafeTextRun({ children: [PageNumber.CURRENT] })],
                   }),
                 ],
               }),

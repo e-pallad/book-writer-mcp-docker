@@ -43,17 +43,24 @@ export function normaliseAddition(content: string): string {
  * side of the seam is replaced by a single blank line; every other character
  * of the chapter stays as it was.
  */
+/** The line ending a chapter uses: a file saved with CRLF keeps CRLF at the seams. */
+function lineEnding(content: string): string {
+  return content.includes("\r\n") ? "\r\n" : "\n";
+}
+
 function spliceAt(
   content: string,
   pos: number,
   block: string
 ): { next: string; blockStart: number } {
+  const eol = lineEnding(content);
   const head = content.slice(0, pos).replace(/\s+$/, "");
   // Up to and including the last newline of the break, so an indented first
   // line of the following paragraph keeps its indent.
   const tail = content.slice(pos).replace(/^\s*\n/, "");
-  const lead = head ? "\n\n" : "";
-  const next = head + lead + block + (tail.trim() ? `\n\n${tail}` : "\n");
+  const lead = head ? eol + eol : "";
+  const body = block.replace(/\r?\n/g, eol);
+  const next = head + lead + body + (tail.trim() ? `${eol}${eol}${tail}` : eol);
   return { next, blockStart: head.length + lead.length };
 }
 
@@ -104,7 +111,8 @@ export function appendParagraphs(
   if (options.sceneBreak && hasProse(current)) {
     const marker = sceneBreakMarker(current);
     const { next, blockStart } = spliceAt(current, current.length, `${marker}\n\n${block}`);
-    return finish(current, next, blockStart + marker.length + 2, block, blockStart);
+    const gap = lineEnding(current).length * 2;
+    return finish(current, next, blockStart + marker.length + gap, block, blockStart);
   }
 
   const { next, blockStart } = spliceAt(current, current.length, block);

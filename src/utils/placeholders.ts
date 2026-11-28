@@ -4,7 +4,7 @@
 // only safe if nothing leaves the building with one still in it.
 
 import { paragraphNumberAt, toNFC } from "./text";
-import { condense } from "./match";
+import { condense, safeSlice } from "./match";
 
 export interface Placeholder {
   /** The marker as written: "[TK]", "[TODO: Name des Hafens]". */
@@ -61,7 +61,7 @@ export function findPlaceholders(content: string): Placeholder[] {
       note: f.note,
       paragraph: paragraphNumberAt(text, f.index),
       context: condense(
-        text.slice(Math.max(0, f.index - CONTEXT), f.index + f.length + CONTEXT),
+        safeSlice(text, f.index - CONTEXT, f.index + f.length + CONTEXT),
         f.length + 2 * CONTEXT + 2
       ),
     }));

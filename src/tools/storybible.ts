@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { ToolServer } from "./tool-server";
 import { getStoryBible, updateStoryBible } from "../storage/filestore";
-import { Character, CharacterArc, Setting, PlotThread, Theme } from "../storage/schema";
+import { Character, CharacterArc, Setting, PlotThread, StoryBible, Theme } from "../storage/schema";
 import {
   chapterRef,
+  findCharacter,
   normaliseThemes,
   resolveCharacter,
   resolveSetting,
@@ -71,6 +72,19 @@ const voiceProfileSchema = z
     "Optional per-character voice profile. book_style_check uses it to judge this character's dialogue against the global style guide."
   );
 
+// For book_character_update: the same fields with no defaults, so a profile
+// sent with one field changes that field instead of resetting the others to
+// their defaults.
+const voiceProfileUpdateSchema = z
+  .object({
+    vocabulary: z.string().optional(),
+    sentenceLength: z.enum(["clipped", "short", "medium", "long", "rambling", "varied"]).optional(),
+    verbalTics: z.array(z.string()).optional(),
+    neverSays: z.array(z.string()).optional(),
+    notes: z.string().optional(),
+  })
+  .describe("Voice profile fields to change; the ones left out keep their stored values.");
+
 // How a character changes across the book. Shared by add and update.
 const arcSchema = z
   .object({
@@ -115,6 +129,27 @@ function normaliseArc(arc: z.infer<typeof arcSchema>): { arc: CharacterArc; warn
   if (arc.arcType) cleaned.arcType = arc.arcType;
   if (milestones) cleaned.milestones = milestones;
   return { arc: cleaned, warnings };
+}
+
+/**
+ * A relationship names the other character by id, name or alias; it is stored
+ * by id, as the timeline does, so book_links_check does not report "Mara" as
+ * a broken reference. One that names nobody in the bible is kept as given,
+ * with a warning.
+ */
+function resolveRelationships(
+  bible: StoryBible,
+  relationships: { characterId: string; nature: string }[],
+  warnings: string[]
+): { characterId: string; nature: string }[] {
+  return relationships.map((rel) => {
+    const other = findCharacter(bible, rel.characterId);
+    if (!other) {
+      warnings.push(`Relationship to "${rel.characterId}": no such character in the story bible yet; stored as given.`);
+      return rel;
+    }
+    return { ...rel, characterId: other.id };
+  });
 }
 
 function requireBible() {
@@ -171,8 +206,10 @@ export function registerStoryBibleTools(server: ToolServer): void {
       // The read, the id, the push and the write all happen with
       // story-bible.json held, so two characters added at once can neither
       // overwrite one another nor be handed the same id.
+      const relationshipWarnings: string[] = [];
       await updateStoryBible((bible) => {
         character.id = generateId(bible.characters, "char");
+        character.relationships = resolveRelationships(bible, character.relationships, relationshipWarnings);
         bible.characters.push(character);
       });
 
@@ -181,6 +218,7 @@ export function registerStoryBibleTools(server: ToolServer): void {
         withWarnings({ message: `Character "${character.name}" added.`, character }, [
           first.warning,
           ...(arc?.warnings ?? []),
+          ...relationshipWarnings,
         ]),
         { id: character.id, status: "created" }
       );
@@ -206,23 +244,56 @@ export function registerStoryBibleTools(server: ToolServer): void {
             .optional(),
           firstAppearance: z.string().optional(),
           notes: z.string().optional(),
-          voiceProfile: voiceProfileSchema.optional(),
+          voiceProfile: voiceProfileUpdateSchema.optional(),
           arc: arcSchema.optional(),
         })
-        .describe("Fields to update"),
+        .describe(
+          "Fields to update. voiceProfile and arc are merged into what is stored: give only what changes. An arc milestone replaces the one for the same chapter; an arc field given as \"\" is cleared."
+        ),
       brief: briefSchema,
     },
     async ({ characterId, updates, brief }) => {
       let character!: Character;
       const first = updates.firstAppearance !== undefined ? chapterRef(updates.firstAppearance) : null;
       const arc = updates.arc ? normaliseArc(updates.arc) : null;
+      const relationshipWarnings: string[] = [];
       await updateStoryBible((bible) => {
         const found = resolveCharacter(bible, characterId);
-        const { arc: _arc, ...rest } = updates;
+        const { arc: _arc, voiceProfile, ...rest } = updates;
         Object.assign(found, rest);
+        if (updates.relationships) {
+          found.relationships = resolveRelationships(bible, updates.relationships, relationshipWarnings);
+        }
         if (first) found.firstAppearance = first.id;
-        // An arc is merged, so its milestones can be added without restating it.
-        if (arc) found.arc = { ...(found.arc ?? {}), ...arc.arc };
+        if (voiceProfile) {
+          const given = Object.fromEntries(Object.entries(voiceProfile).filter(([, v]) => v !== undefined));
+          found.voiceProfile = {
+            vocabulary: "",
+            sentenceLength: "varied",
+            verbalTics: [],
+            neverSays: [],
+            notes: "",
+            ...(found.voiceProfile ?? {}),
+            ...given,
+          };
+        }
+        // An arc is merged, so its milestones can be added without restating
+        // it: a milestone for a chapter replaces that chapter's, the others
+        // stay. A field sent as "" is cleared.
+        if (arc && updates.arc) {
+          const merged: CharacterArc = { ...(found.arc ?? {}), ...arc.arc };
+          for (const field of ["want", "need", "wound", "lie"] as const) {
+            if (updates.arc[field] !== undefined && !updates.arc[field]!.trim()) delete merged[field];
+          }
+          if (arc.arc.milestones) {
+            const incoming = new Set(arc.arc.milestones.map((m) => m.chapterId));
+            merged.milestones = [
+              ...(found.arc?.milestones ?? []).filter((m) => !incoming.has(m.chapterId)),
+              ...arc.arc.milestones,
+            ];
+          }
+          found.arc = merged;
+        }
         character = found;
       });
 
@@ -231,6 +302,7 @@ export function registerStoryBibleTools(server: ToolServer): void {
         withWarnings({ message: `Character "${character.name}" updated.`, character }, [
           first?.warning,
           ...(arc?.warnings ?? []),
+          ...relationshipWarnings,
           updates.name !== undefined
             ? "Only the story bible was changed. book_character_rename also renames the character in the chapters."
             : undefined,

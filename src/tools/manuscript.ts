@@ -29,7 +29,7 @@ import { recordWords, saveChapterContent } from "../storage/writing-log";
 import { findPlaceholders } from "../utils/placeholders";
 import { chaptersInOrder, requireProject, resolveChapter } from "../storage/chapters";
 import { assembleBook } from "../export/assemble";
-import { atxHeadingText } from "../utils/markdown";
+import { atxHeadingText, leadingHeadingText } from "../utils/markdown";
 import { entries, entryByTitle, entryMatches } from "../outline/link";
 import { measureExtent } from "../export/normseite";
 import { isValidLanguageTag, rulesFor, supportedLanguages } from "../lang";
@@ -58,6 +58,30 @@ function reserveChapterNumber(registry: Registry): number {
   }
   registry.nextChapterNumber = highest + 1;
   return highest + 1;
+}
+
+/**
+ * Puts a chapter at a position in reading order (1-based, clamped to the
+ * book) and renumbers every chapter 1..n. Creating at order=2 used to leave
+ * two chapters at 2, and reordering to 10 in a four-chapter book stored 10.
+ */
+function placeChapter(registry: Registry, chapter: ChapterMeta, position: number): number {
+  const others = registry.chapters
+    .filter((c) => c.id !== chapter.id)
+    .sort((a, b) => a.order - b.order);
+  const index = Math.min(Math.max(Math.round(position), 1), others.length + 1) - 1;
+  others.splice(index, 0, chapter);
+  others.forEach((c, i) => {
+    c.order = i + 1;
+  });
+  registry.chapters = others;
+  return index + 1;
+}
+
+function requireWholePosition(value: number | undefined, name: string): void {
+  if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+    throw new BookMCPError(`${name} must be a whole number from 1 (the first chapter).`);
+  }
 }
 
 function nextChapterId(registry: Registry): string {
@@ -120,21 +144,22 @@ async function renameInOutline(
   newTitle: string
 ): Promise<boolean> {
   return updateOutlineIfPresent((outline) => {
-    let renamed = false;
+    // The entry linked to this chapter, if there is one. Otherwise an
+    // unlinked entry with the old title — and it is linked now, since the
+    // rename has just told us which it is — but only when exactly one fits:
+    // with two "Nacht" entries, renaming one chapter used to rename and link
+    // both, a state book_outline_set refuses, and the other plan was lost.
+    const all = outline.acts.flatMap((act) => act.chapters);
+    const linked = all.filter((entry) => entry.chapterId === chapter.id);
     const before = { ...chapter, title: oldTitle };
-    for (const act of outline.acts) {
-      for (const entry of act.chapters) {
-        // A linked entry by its link; an unlinked one by the old title — and
-        // it is linked now, since the rename has just told us which it is.
-        if (entryMatches(entry, before)) {
-          entry.title = newTitle;
-          entry.chapterId = chapter.id;
-          renamed = true;
-        }
-      }
+    const byTitle = all.filter((entry) => !entry.chapterId && entryMatches(entry, before));
+    const targets = linked.length ? linked : byTitle.length === 1 ? byTitle : [];
+    for (const entry of targets) {
+      entry.title = newTitle;
+      entry.chapterId = chapter.id;
     }
     // Nothing matched, so leave outline.json untouched.
-    return renamed ? undefined : false;
+    return targets.length ? undefined : false;
   });
 }
 
@@ -410,6 +435,7 @@ export function registerManuscriptTools(server: ToolServer): void {
       const trimmedTitle = title.trim();
       if (!trimmedTitle)
         throw new BookMCPError("A chapter title cannot be empty.");
+      requireWholePosition(order, "order");
 
       let id!: string;
       let filename!: string;
@@ -482,7 +508,7 @@ export function registerManuscriptTools(server: ToolServer): void {
 
         saveChapterContent(registry, meta, chapterContent);
         registry.chapters.push(meta);
-        registry.chapters.sort((a, b) => a.order - b.order);
+        placeChapter(registry, meta, order ?? registry.chapters.length);
       });
 
       return writeReply(
@@ -669,6 +695,7 @@ export function registerManuscriptTools(server: ToolServer): void {
             ? snapshotIfChanged(chapter.id, chapter.filename, content)
             : null;
 
+        const titleBefore = chapter.title;
         if (title !== undefined) {
           const result = await applyTitle(registry, chapter, title, {
             updateOutline: true,
@@ -678,7 +705,22 @@ export function registerManuscriptTools(server: ToolServer): void {
         }
 
         if (content !== undefined) {
-          saveChapterContent(registry, chapter, content);
+          // A new title and new content in one call: the content is written
+          // after the rename, so a heading in it that still spells the old
+          // title is renamed too, as applyTitle did for the old content.
+          let text = content;
+          if (title !== undefined && chapter.title !== titleBefore) {
+            const retitled = retitleContent(content, titleBefore, chapter.title);
+            text = retitled.content;
+            if (renameDetails) renameDetails.headingUpdated = retitled.headingUpdated;
+            const heading = leadingHeadingText(text);
+            if (!retitled.headingUpdated && heading !== null && normalizeForCompare(heading) !== normalizeForCompare(chapter.title)) {
+              warnings.push(
+                `The new content opens with the heading "${heading}", not the new title "${chapter.title}"; it was kept as written.`
+              );
+            }
+          }
+          saveChapterContent(registry, chapter, text);
         }
         if (synopsis !== undefined) chapter.synopsis = synopsis;
         if (status) chapter.status = status;
@@ -926,30 +968,23 @@ export function registerManuscriptTools(server: ToolServer): void {
       brief: briefSchema,
     },
     async ({ chapterId, newOrder, brief }) => {
+      requireWholePosition(newOrder, "newOrder");
       let chapter!: ChapterMeta;
       let ordered!: ChapterMeta[];
+      let position = newOrder;
 
       await updateRegistry((registry) => {
         chapter = resolveChapter(registry, chapterId);
-
-        const oldOrder = chapter.order;
-        for (const c of registry.chapters) {
-          if (c.id === chapter.id) {
-            c.order = newOrder;
-          } else if (oldOrder < newOrder && c.order > oldOrder && c.order <= newOrder) {
-            c.order--;
-          } else if (oldOrder > newOrder && c.order >= newOrder && c.order < oldOrder) {
-            c.order++;
-          }
-        }
-        registry.chapters.sort((a, b) => a.order - b.order);
+        position = placeChapter(registry, chapter, newOrder);
         ordered = registry.chapters;
       });
 
       return writeReply(
         brief,
         {
-          message: `Chapter "${chapter.title}" moved to position ${newOrder}.`,
+          message: `Chapter "${chapter.title}" moved to position ${position}${
+            position !== newOrder ? ` (the last; the book has ${ordered.length} chapters)` : ""
+          }.`,
           chapters: ordered.map((c) => ({
             id: c.id,
             title: c.title,

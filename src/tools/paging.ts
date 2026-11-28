@@ -185,14 +185,17 @@ export function outlineEntryNumber(
   const numbered = outline.acts.flatMap((a) => a.chapters);
   const total = numbered.length;
 
-  const n = asNumber(ref);
-  if (n !== undefined) {
+  const byNumber = (n: number): number => {
     wholeNumber(n, "fromChapter");
     if (n > total) {
       throw new BookMCPError(`The outline has ${total} chapter(s), so there is no chapter ${n}.`);
     }
     return n;
-  }
+  };
+  // A JSON number is a position. A string is a title first — "1989" may be
+  // one — and a position only when no entry is called that, as chapter
+  // references are resolved.
+  if (typeof ref === "number") return byNumber(ref);
 
   const wanted = String(ref).trim();
   for (const same of [normalizeForCompare, foldUmlauts]) {
@@ -204,6 +207,9 @@ export function outlineEntryNumber(
       );
     }
   }
+
+  const n = asNumber(ref);
+  if (n !== undefined) return byNumber(n);
 
   if (registry) {
     let chapter: ChapterMeta | undefined;

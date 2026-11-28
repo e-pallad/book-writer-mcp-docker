@@ -14,6 +14,7 @@ import {
 } from "../storage/schema";
 import { Labels } from "../lang/types";
 import { rightsStatement } from "../publishing/metadata";
+import { bookAuthor } from "../publishing/author-name";
 
 export interface MatterKind {
   position: "front" | "back";
@@ -89,7 +90,7 @@ function copyrightPage({ registry, metadata, labels }: MatterSources): string {
   if (metadata?.series) title.push(labels.seriesVolume(metadata.series.name, metadata.series.number));
   blocks.push(title);
 
-  blocks.push([rightsStatement(metadata, registry), labels.allRightsReserved]);
+  blocks.push([rightsStatement(metadata, registry, undefined, bookAuthor(registry)), labels.allRightsReserved]);
 
   const edition: string[] = [];
   if (metadata?.publicationDate) edition.push(`${labels.firstPublished} ${metadata.publicationDate}`);

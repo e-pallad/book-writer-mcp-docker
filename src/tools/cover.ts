@@ -13,16 +13,20 @@ import { BookMCPError } from "../utils/errors";
 import { getMetadata, updateMetadata } from "../storage/filestore";
 import { missingMetadata } from "../publishing/metadata";
 import { briefSchema, writeReply } from "./brief";
+import { bookAuthor } from "../publishing/author-name";
 
 // Kindle Direct Publishing (KDP) cover specifications
 // Source: https://kdp.amazon.com/en_US/help/topic/G200645690
 const KDP_SPECS = {
+  // KDP's ideal e-book cover is 2560 px high by 1600 px wide: a height to
+  // width ratio of 1.6, which is what idealRatio says. The 1800 x 2700 this
+  // listed before is 1.5.
   kindle: {
-    widthInches: 6,
-    heightInches: 9,
+    widthInches: 5.33,
+    heightInches: 8.53,
     dpi: 300,
-    widthPixels: 1800,
-    heightPixels: 2700,
+    widthPixels: 1600,
+    heightPixels: 2560,
     bleedInches: 0,
     minWidthPixels: 625,
     minHeightPixels: 1000,
@@ -69,10 +73,45 @@ const KDP_SPECS = {
   },
 };
 
+// KDP prints no paperback under 24 pages, so no spine is thinner than that.
+const MIN_PAGES = 24;
+// Spine text needs a book of more than this many pages.
+const SPINE_TEXT_MIN_PAGES = 80;
+
 function calculateSpineWidth(pageCount: number, paperType: "white" | "cream" = "white"): number {
   // KDP spine width formula
   const pagesPerInch = paperType === "white" ? 0.002252 : 0.0025;
-  return pageCount * pagesPerInch;
+  return Math.max(pageCount, MIN_PAGES) * pagesPerInch;
+}
+
+/**
+ * "6 x 9", "6x9", "6 × 9", "6 x 9 in" → [6, 9]. A size that cannot be read is
+ * an error, not NaN: the reply used to carry null for every full-cover size.
+ */
+function parseTrimSize(value: string): [number, number] {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:in(?:ch(?:es)?)?|")?\s*$/i.exec(value);
+  if (!match) {
+    throw new BookMCPError(`"${value}" is not a trim size. Give width x height in inches, e.g. "6 x 9".`);
+  }
+  return [Number(match[1]), Number(match[2])];
+}
+
+function trimSizeNote(value: string, allowed: string[]): string | undefined {
+  const [w, h] = parseTrimSize(value);
+  const known = allowed.some((size) => {
+    const [aw, ah] = parseTrimSize(size);
+    return aw === w && ah === h;
+  });
+  return known ? undefined : `${w} x ${h} is not one of KDP's standard trim sizes for this format: ${allowed.join(", ")}.`;
+}
+
+/** Back + spine + front, with bleed on every edge and, for a hardcover, the wrap. */
+function fullCover(format: "paperback" | "hardcover", w: number, h: number, spineWidth: number) {
+  const spec = KDP_SPECS[format];
+  const wrap = format === "hardcover" ? KDP_SPECS.hardcover.wrapInches : 0;
+  const width = w + spineWidth + w + spec.bleedInches * 2 + wrap * 2;
+  const height = h + spec.bleedInches * 2 + wrap * 2;
+  return { width, height, dpi: spec.dpi };
 }
 
 function estimatePageCount(wordCount: number): number {
@@ -117,12 +156,13 @@ export function registerCoverTools(server: ToolServer): void {
 
       if (format === "all" || format === "paperback") {
         const spec = KDP_SPECS.paperback;
-        const [w, h] = (trimSize || "6 x 9").split(" x ").map(Number);
-        const fullWidth = w + spineWidth + w + spec.bleedInches * 2;
-        const fullHeight = h + spec.bleedInches * 2;
+        const [w, h] = parseTrimSize(trimSize || "6 x 9");
+        const { width: fullWidth, height: fullHeight } = fullCover("paperback", w, h, spineWidth);
+        const note = trimSizeNote(trimSize || "6 x 9", spec.trimSizes);
         result.paperback = {
           ...spec,
-          trimSize: trimSize || "6 x 9",
+          trimSize: `${w} x ${h}`,
+          ...(note ? { trimSizeWarning: note } : {}),
           estimatedPageCount: estimatedPages,
           spineWidthInches: Math.round(spineWidth * 1000) / 1000,
           fullCoverWidthInches: Math.round(fullWidth * 1000) / 1000,
@@ -135,12 +175,13 @@ export function registerCoverTools(server: ToolServer): void {
 
       if (format === "all" || format === "hardcover") {
         const spec = KDP_SPECS.hardcover;
-        const [w, h] = (trimSize || "6.14 x 9.21").split(" x ").map(Number);
-        const fullWidth = w + spineWidth + w + spec.bleedInches * 2 + spec.wrapInches * 2;
-        const fullHeight = h + spec.bleedInches * 2 + spec.wrapInches * 2;
+        const [w, h] = parseTrimSize(trimSize || "6.14 x 9.21");
+        const { width: fullWidth, height: fullHeight } = fullCover("hardcover", w, h, spineWidth);
+        const note = trimSizeNote(trimSize || "6.14 x 9.21", spec.trimSizes);
         result.hardcover = {
           ...spec,
-          trimSize: trimSize || "6.14 x 9.21",
+          trimSize: `${w} x ${h}`,
+          ...(note ? { trimSizeWarning: note } : {}),
           estimatedPageCount: estimatedPages,
           spineWidthInches: Math.round(spineWidth * 1000) / 1000,
           fullCoverWidthInches: Math.round(fullWidth * 1000) / 1000,
@@ -238,7 +279,7 @@ export function registerCoverTools(server: ToolServer): void {
       const spec = {
         title: registry.title,
         subtitle: input.subtitle ?? published?.subtitle,
-        authorName: registry.author,
+        authorName: bookAuthor(registry),
         genre: registry.genre,
         targetPlatform: input.targetPlatform,
         dimensions: {
@@ -267,7 +308,7 @@ export function registerCoverTools(server: ToolServer): void {
           : undefined,
         spine: input.targetPlatform !== "kindle"
           ? {
-              text: `${registry.title}  |  ${registry.author}`,
+              text: `${registry.title}  |  ${bookAuthor(registry)}`,
               widthInches: spineWidth,
             }
           : undefined,
@@ -357,12 +398,23 @@ export function registerCoverTools(server: ToolServer): void {
         prompt = baseDescription;
       }
 
-      const dimensions = variant === "full-wrap" && spec.spine
+      // The same computation as book_cover_kdp_specs, for the print format the
+      // spec is for: a hardcover's wrap counts, and a spec made for "all"
+      // (whose stored dimensions are the e-book's, without bleed) is a
+      // paperback when printed.
+      const printFormat = spec.targetPlatform === "hardcover" ? "hardcover" : "paperback";
+      const printSpec = KDP_SPECS[printFormat];
+      const wrap = variant === "full-wrap" && spec.spine
+        ? fullCover(printFormat, printSpec.widthInches, printSpec.heightInches, spec.spine.widthInches)
+        : null;
+      const dimensions = wrap && spec.spine
         ? {
-            note: "Full wrap includes back cover + spine + front cover",
+            note: `Full wrap includes back cover + spine + front cover, ${printFormat} ${printSpec.widthInches} x ${printSpec.heightInches}`,
             spineWidth: spec.spine.widthInches,
-            totalWidth: spec.dimensions.widthInches * 2 + (spec.spine?.widthInches || 0) + spec.dimensions.bleedInches * 2,
-            totalHeight: spec.dimensions.heightInches + spec.dimensions.bleedInches * 2,
+            totalWidth: Math.round(wrap.width * 1000) / 1000,
+            totalHeight: Math.round(wrap.height * 1000) / 1000,
+            totalWidthPixels: Math.round(wrap.width * wrap.dpi),
+            totalHeightPixels: Math.round(wrap.height * wrap.dpi),
           }
         : {
             width: spec.dimensions.widthPixels,
@@ -474,12 +526,12 @@ export function registerCoverTools(server: ToolServer): void {
           {
             item: "Front cover image",
             status: "needed",
-            details: `Required: JPEG or TIFF, minimum 625x1000px, ideal 1800x2700px (${KDP_SPECS.kindle.dpi} DPI), max 50MB, sRGB color space`,
+            details: `Required: JPEG or TIFF, minimum 625x1000px, ideal ${KDP_SPECS.kindle.widthPixels}x${KDP_SPECS.kindle.heightPixels}px (width x height), max 50MB, sRGB color space`,
           },
           {
             item: "Height:Width ratio",
             status: "needed",
-            details: "Ideal ratio 1.6:1 (e.g. 1800x2700)",
+            details: `Ideal ratio 1.6:1 (e.g. ${KDP_SPECS.kindle.widthPixels}x${KDP_SPECS.kindle.heightPixels})`,
           },
           {
             item: "No bleed required",
@@ -508,10 +560,10 @@ export function registerCoverTools(server: ToolServer): void {
           },
           {
             item: "Spine text",
-            status: pages >= 100 ? "ready" : "optional",
-            details: pages >= 100
+            status: pages >= SPINE_TEXT_MIN_PAGES ? "ready" : "optional",
+            details: pages >= SPINE_TEXT_MIN_PAGES
               ? `${pages} pages — spine wide enough for text`
-              : `${pages} pages — spine may be too narrow for text (need ~100+ pages)`,
+              : `${pages} pages — KDP allows spine text only on books of more than 79 pages`,
           },
           {
             item: "Back cover blurb",

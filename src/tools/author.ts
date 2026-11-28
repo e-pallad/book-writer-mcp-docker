@@ -84,7 +84,10 @@ async function fetchLinkedInProfile(url: string): Promise<Partial<AuthorProfile>
       html.match(/<meta[^>]*content="([^"]*)"[^>]*property="og:title"/);
     if (ogTitle) {
       // Meta attributes are HTML-encoded, so "Jörg" arrives as "J&ouml;rg".
-      const parts = decodeHtmlEntities(ogTitle[1]).split(" - ");
+      // "Jane Doe - Role - Company | LinkedIn": the site's own name is not part of it.
+      const parts = decodeHtmlEntities(ogTitle[1])
+        .replace(/\s*\|\s*LinkedIn\s*$/i, "")
+        .split(" - ");
       extracted.name = parts[0]?.trim();
       if (parts[1]) extracted.headline = parts.slice(1).join(" - ").trim();
     }
@@ -163,7 +166,8 @@ function generateAuthorIntro(profile: AuthorProfile, genre: string, bookTitle: s
   // Opening with headline/role
   if (profile.headline) {
     parts.push(`${name} is ${addArticle(profile.headline)}.`);
-  } else if (profile.experience && profile.experience.length > 0) {
+  } else if (profile.experience?.[0]?.title?.trim()) {
+    // A position without a role ("works for Acme") would read "is a  at Acme".
     const current = profile.experience[0];
     parts.push(`${name} is ${addArticle(current.title)} at ${current.company}.`);
   } else {

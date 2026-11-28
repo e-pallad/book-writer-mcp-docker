@@ -4,7 +4,7 @@
 
 import { Note } from "../storage/schema";
 import { paragraphNumberAt, toNFC } from "../utils/text";
-import { condense } from "../utils/match";
+import { condense, safeSlice } from "../utils/match";
 
 export interface NoteLocation {
   /** Whether the anchored passage is still in the chapter. */
@@ -53,7 +53,7 @@ export function locateNote(note: Pick<Note, "anchorText" | "paragraphHint">, con
     paragraph: best.paragraph,
     ...(offsets.length > 1 ? { occurrences: offsets.length } : {}),
     context: condense(
-      text.slice(Math.max(0, best.at - CONTEXT), best.at + needle.length + CONTEXT),
+      safeSlice(text, best.at - CONTEXT, best.at + needle.length + CONTEXT),
       needle.length + 2 * CONTEXT + 2
     ),
   };

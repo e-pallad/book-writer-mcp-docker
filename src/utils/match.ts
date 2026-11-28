@@ -62,7 +62,23 @@ export const MAX_SNIPPET_MATCH = 120;
  */
 export function condense(value: string, limit = Number.POSITIVE_INFINITY): string {
   const flattened = value.replace(/\s+/g, " ");
-  return flattened.length > limit ? `${flattened.slice(0, limit)}…` : flattened;
+  return flattened.length > limit ? `${safeSlice(flattened, 0, limit)}…` : flattened;
+}
+
+const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * slice() by UTF-16 offsets, with each end moved off the middle of a
+ * surrogate pair: an emoji at a context window's edge would otherwise leave
+ * half a character, malformed text, in the reply.
+ */
+export function safeSlice(text: string, start = 0, end = text.length): string {
+  let from = Math.max(0, start);
+  let to = Math.min(text.length, end);
+  if (from > 0 && from < text.length && isLow(text.charCodeAt(from)) && isHigh(text.charCodeAt(from - 1))) from++;
+  if (to > 0 && to < text.length && isLow(text.charCodeAt(to)) && isHigh(text.charCodeAt(to - 1))) to--;
+  return from < to ? text.slice(from, to) : "";
 }
 
 export interface Snippet {
@@ -81,8 +97,8 @@ export function snippetAt(
   const end = start + length;
   return {
     paragraph: paragraphNumberAt(content, start),
-    before: condense(content.slice(Math.max(0, start - contextChars), start)),
+    before: condense(safeSlice(content, start - contextChars, start)),
     match: condense(content.slice(start, end), MAX_SNIPPET_MATCH),
-    after: condense(content.slice(end, end + contextChars)),
+    after: condense(safeSlice(content, end, end + contextChars)),
   };
 }
