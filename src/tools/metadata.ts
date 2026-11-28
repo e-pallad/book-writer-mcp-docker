@@ -12,6 +12,7 @@ import {
   validateMetadata,
 } from "../publishing/metadata";
 import { briefSchema, writeReply } from "./brief";
+import { bookAuthor } from "../publishing/author-name";
 
 function jsonResult(payload: unknown) {
   return {
@@ -42,7 +43,7 @@ function report(metadata: PublishingMetadata | null) {
   return {
     title: registry.title,
     metadata: metadata ?? {},
-    rights: rightsStatement(metadata, registry),
+    rights: rightsStatement(metadata, registry, undefined, bookAuthor(registry)),
     problems: metadata ? validateMetadata(metadata, registry.title) : [],
     missing: missingMetadata(metadata),
     ...(notes.length ? { notes } : {}),

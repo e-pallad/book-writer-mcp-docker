@@ -37,8 +37,15 @@ export function entryByTitle<T extends { entry: OutlineChapter }>(
   title: string
 ): T | undefined {
   const wanted = title.trim();
-  const exact = candidates.find(({ entry }) => normalizeForCompare(entry.title) === normalizeForCompare(wanted));
-  if (exact) return exact;
+  const exact = candidates.filter(({ entry }) => normalizeForCompare(entry.title) === normalizeForCompare(wanted));
+  // Two entries with the same title: picking the first silently changed the
+  // wrong one when the second was meant.
+  if (exact.length > 1) {
+    throw new BookMCPError(
+      `${exact.length} outline entries are titled "${title}". Rename one of them in book_outline_set, or address the chapter by its id where the tool allows it.`
+    );
+  }
+  if (exact.length === 1) return exact[0];
   const folded = candidates.filter(({ entry }) => foldUmlauts(entry.title) === foldUmlauts(wanted));
   if (folded.length > 1) {
     throw new BookMCPError(

@@ -675,17 +675,28 @@ export function registerBookEditTools(server: ToolServer): void {
             elsewhere += r.count;
             return r.text;
           };
+          // Every character's text, the renamed one's own included: its
+          // description and arc name it as often as anyone's do.
           for (const c of b.characters) {
-            if (c.id !== character.id) {
-              c.description = rename(c.description);
-              c.backstory = rename(c.backstory);
-              c.notes = rename(c.notes);
-            }
+            c.description = rename(c.description);
+            c.backstory = rename(c.backstory);
+            c.notes = rename(c.notes);
             for (const rel of c.relationships) rel.nature = rename(rel.nature);
+            if (c.arc) {
+              for (const field of ["want", "need", "wound", "lie"] as const) {
+                if (c.arc[field]) c.arc[field] = rename(c.arc[field]!);
+              }
+              for (const m of c.arc.milestones ?? []) m.note = rename(m.note);
+            }
+            if (c.voiceProfile?.notes) c.voiceProfile.notes = rename(c.voiceProfile.notes);
           }
           for (const t of b.plotThreads) {
             t.title = rename(t.title);
             t.summary = rename(t.summary);
+            // A thread is tracked through the prose by its keywords: one still
+            // reading "Mara" after the rename would find the thread dropped.
+            if (t.keywords) t.keywords = t.keywords.map(rename);
+            for (const touch of t.touches ?? []) touch.note = rename(touch.note);
           }
           for (const s of b.settings) {
             s.description = rename(s.description);

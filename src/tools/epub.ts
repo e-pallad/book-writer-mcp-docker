@@ -13,9 +13,10 @@ import {
 } from "../storage/filestore";
 import { ContributorRole } from "../storage/schema";
 import { MARC_RELATORS, rightsStatement } from "../publishing/metadata";
+import { bookAuthor } from "../publishing/author-name";
 import { BookMCPError } from "../utils/errors";
 import { countWords } from "../utils/wordcount";
-import { escapeHtml, escapeXml, inlineMarkdownToHtml, markdownToHtml } from "../utils/markdown";
+import { escapeHtml, escapeXml, inlineMarkdownToHtml, markdownToHtml, plainText } from "../utils/markdown";
 import { assembleBook, chapterEntry, partEntry } from "../export/assemble";
 import { RenderedMatter } from "../export/matter";
 import { selectChapters } from "../export/select";
@@ -35,7 +36,7 @@ function xhtmlDocument(title: string, body: string, language: string): string {
   )}" lang="${escapeXml(language)}">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(title)}</title>
+<title>${escapeHtml(plainText(title))}</title>
 <link rel="stylesheet" type="text/css" href="style.css" />
 </head>
 <body>
@@ -208,7 +209,7 @@ function buildNcx(meta: BookMetadata, docs: EpubDoc[]): string {
     .filter((d) => d.listed)
     .map(
       (c, index) => `    <navPoint id="navpoint-${index + 1}" playOrder="${index + 1}">
-      <navLabel><text>${escapeHtml(c.title)}</text></navLabel>
+      <navLabel><text>${escapeHtml(plainText(c.title))}</text></navLabel>
       <content src="${c.href}" />
     </navPoint>`
     )
@@ -241,7 +242,8 @@ function buildNavDocument(
   const lines: string[] = [];
   let open = false;
   for (const doc of docs.filter((d) => d.listed)) {
-    const link = `<a href="${doc.href}">${escapeHtml(doc.title)}</a>`;
+    // The reader's contents list shows text, not markup: "*Eins*" as "Eins".
+    const link = `<a href="${doc.href}">${escapeHtml(plainText(doc.title))}</a>`;
     if (doc.nested) {
       if (!open) {
         lines[lines.length - 1] = lines[lines.length - 1].replace(/<\/li>$/, "\n        <ol>");
@@ -346,8 +348,7 @@ export function registerEpubTools(server: ToolServer): void {
 
       // The author profile is the more considered name when there is one; the
       // registry's author is what book_init was given in passing.
-      const profile = getAuthorProfile();
-      const author = profile?.name?.trim() || registry.author;
+      const author = bookAuthor(registry);
 
       // The identifier: one passed in, else the e-book's ISBN, else a UUID
       // kept in metadata.json — stable, so a reader's library recognises a
@@ -383,7 +384,7 @@ export function registerEpubTools(server: ToolServer): void {
         series: published?.series,
         publisher: published?.publisher,
         date: published?.publicationDate,
-        rights: published ? rightsStatement(published, registry) : undefined,
+        rights: published ? rightsStatement(published, registry, undefined, author) : undefined,
         subjects: [registry.genre, ...(published?.categories ?? [])].filter(Boolean),
         contributors: published?.contributors ?? [],
       };
@@ -532,7 +533,7 @@ export function registerEpubTools(server: ToolServer): void {
                 metadata: {
                   title: meta.title,
                   author: meta.author,
-                  authorSource: profile?.name?.trim()
+                  authorSource: getAuthorProfile()?.name?.trim()
                     ? "author-profile.json"
                     : "registry.json",
                   language: meta.language,

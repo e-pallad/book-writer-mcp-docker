@@ -4,9 +4,21 @@
 // flattened into styled runs (the DOCX export), so no two outputs can drift
 // into reading the same chapter differently.
 
+// Characters XML 1.0 does not allow at all, escaped or not: the C0 controls
+// other than tab, line feed and carriage return, lone surrogates, and
+// U+FFFE/U+FFFF. Text pasted from a word processor brings form feeds (U+000C)
+// and vertical tabs (U+000B), and one of them made the whole EPUB chapter, or
+// the DOCX's document.xml, unparseable — Word reports such a file as corrupt.
+const XML_ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** Removes the characters XML cannot carry; a form feed or vertical tab becomes a space. */
+export function stripXmlIllegal(text: string): string {
+  return text.replace(XML_ILLEGAL, (c) => (c === "\u000B" || c === "\u000C" ? " " : ""));
+}
+
 /** Escapes text for use as HTML/XML character data. */
 export function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return stripXmlIllegal(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 /**
@@ -164,10 +176,13 @@ export type InlineNode =
 
 // Characters that a backslash turns back into plain text, so an author can
 // write a literal asterisk.
-const ESCAPABLE = /\\([\\*_#>`~\-])/g;
+const ESCAPABLE = /\\([\\*_#>`~\-])|([\uE000-\uF8FF])/g;
 // Private-use code points stand in for escaped characters while the emphasis
 // rules run, so an escaped "*" can never pair with a real one.
+// A private-use character the author typed (an icon font, an ornament) is
+// put through the same stand-in, so restoring the stand-ins cannot rewrite it.
 const ESCAPE_BASE = 0xe000;
+const ESCAPE_SLOTS = 0xf8ff - ESCAPE_BASE + 1;
 
 const WORD = "[\\p{L}\\p{N}]";
 
@@ -184,8 +199,11 @@ const EMPHASIS: { pattern: RegExp; wrap: ("strong" | "em")[] }[] = [
 
 function protectEscapes(text: string): { text: string; escaped: string[] } {
   const escaped: string[] = [];
-  const protectedText = text.replace(ESCAPABLE, (_match, char: string) => {
-    escaped.push(char);
+  const protectedText = text.replace(ESCAPABLE, (match, char: string | undefined, privateUse: string | undefined) => {
+    // Past the last slot an escape stays as typed; only a block with more
+    // than 6400 of them gets there.
+    if (escaped.length >= ESCAPE_SLOTS) return match;
+    escaped.push(char ?? privateUse!);
     return String.fromCharCode(ESCAPE_BASE + escaped.length - 1);
   });
   return { text: protectedText, escaped };

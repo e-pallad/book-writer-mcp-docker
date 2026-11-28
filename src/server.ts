@@ -50,7 +50,7 @@ function optionsFromEnv(): ServerOptions {
 export function createServer(options: ServerOptions = optionsFromEnv()): McpServer {
   const server = new McpServer({
     name: "book-writer-mcp",
-    version: "1.2.0",
+    version: "1.2.1",
   });
 
   // Register all tool modules

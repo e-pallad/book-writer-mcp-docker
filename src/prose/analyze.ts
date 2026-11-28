@@ -6,7 +6,7 @@
 import { LanguageRules } from "../lang/types";
 import { AiPatternOptions, AiPatternReport, analyzeAiPatterns } from "./ai-patterns";
 import { narrationOnly } from "../tools/voice";
-import { condense } from "../utils/match";
+import { condense, safeSlice } from "../utils/match";
 import { paragraphNumberAt, splitParagraphs, toNFC } from "../utils/text";
 import { countWords } from "../utils/wordcount";
 import { parseBlocks, plainText } from "../utils/markdown";
@@ -136,7 +136,7 @@ export function analyzeProse(
       closeRepeats: entry.count,
       example: {
         paragraph: sourceParagraph(paragraphNumberAt(prose, entry.at)),
-        context: condense(prose.slice(Math.max(0, entry.at - 60), entry.at + 40)),
+        context: condense(safeSlice(prose, entry.at - 60, entry.at + 40)),
       },
     }));
   if (repetitions.length && repetitions[0].closeRepeats >= 3) {

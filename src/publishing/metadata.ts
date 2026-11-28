@@ -31,7 +31,9 @@ export function checkIsbn(value: string): IsbnCheck {
 
   if (/^\d{13}$/.test(normalized)) {
     const sum = [...normalized].reduce((acc, d, i) => acc + Number(d) * (i % 2 === 0 ? 1 : 3), 0);
-    return { valid: sum % 10 === 0, normalized, kind: "isbn-13" };
+    // Every ISBN-13 starts 978 or 979 (the "Bookland" prefixes); a 13-digit
+    // number with a valid check digit but another prefix is an EAN, not an ISBN.
+    return { valid: sum % 10 === 0 && /^97[89]/.test(normalized), normalized, kind: "isbn-13" };
   }
   if (/^\d{9}[\dX]$/.test(normalized)) {
     const sum = [...normalized].reduce(
@@ -129,13 +131,17 @@ export function missingMetadata(metadata: PublishingMetadata | null): MissingIte
   return missing;
 }
 
-/** "© 2026 A. Autorin" — from the metadata, else the author and this year. */
+/**
+ * "© 2026 A. Autorin" — from the metadata, else the author and this year.
+ * `author` is the name the book prints (bookAuthor), when the caller has it.
+ */
 export function rightsStatement(
   metadata: PublishingMetadata | null,
   registry: Registry,
-  now = new Date()
+  now = new Date(),
+  author?: string
 ): string {
-  const holder = metadata?.copyright?.holder?.trim() || registry.author;
+  const holder = metadata?.copyright?.holder?.trim() || author || registry.author;
   const year =
     metadata?.copyright?.year ??
     (metadata?.publicationDate ? Number(metadata.publicationDate.slice(0, 4)) : now.getUTCFullYear());
