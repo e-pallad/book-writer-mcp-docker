@@ -178,4 +178,32 @@ export const de: LanguageRules = {
     "gar", "los", "mal", "ihm", "ihn", "wie", "wer", "des", "vom", "ins", "ans",
   ],
   longSentence: 40,
+
+  // NOT VALIDATED: the phrase list is the author's transfer of the English
+  // LAMP findings (Chakrabarty, Laban, Wu, CHI 2025) to German, not the result
+  // of a German corpus study. Treat the counts as a prompt to reread.
+  aiPatterns: {
+    phrases: [
+      { phrase: "unausgesprochen", pattern: words(["unausgesprochen(?:e|er|es|en|em)?"]) },
+      { phrase: "Gewicht", pattern: words(["Gewicht(?:e|es|s)?"]) },
+      { phrase: "Mischung aus", pattern: words(["Mischung\\s+aus"]) },
+      { phrase: "ein Hauch", pattern: words(["ein(?:en|em)?\\s+Hauch(?:e|es|s)?"]) },
+      { phrase: "ein Gefühl von", pattern: words(["ein(?:em)?\\s+Gefühl\\s+(?:von|vom)"]) },
+    ],
+    nominalisations: [
+      // Nouns in -ung, -heit, -keit. Case-sensitive: German nouns are
+      // capitalised, so a lowercase match is not a noun.
+      words(["\\p{Lu}\\p{L}{2,}(?:ung|heit|keit)(?:en)?"], "gu"),
+      // Nominalised infinitives: "das Warten", "beim Gehen", "zum Essen".
+      // Not "-chen", which is a diminutive ("das Mädchen").
+      words(["(?:[Dd]as|[Bb]eim|[Zz]um)\\s+\\p{Lu}\\p{Ll}+(?<!ch)en"], "gu"),
+    ],
+    // Concrete things that happen to end in -ung.
+    nominalisationExceptions: [
+      "zeitung", "wohnung", "heizung", "kleidung", "festung", "siedlung",
+      "lichtung", "kreuzung", "zeichnung", "rechnung", "packung", "leitung",
+      "regierung", "bedienung", "ladung", "rüstung", "brandung",
+    ],
+    hedges: words(["schien", "schienen", "wirkte", "wirkten"]),
+  },
 };

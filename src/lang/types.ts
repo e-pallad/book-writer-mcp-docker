@@ -71,6 +71,19 @@ export interface LanguageRules {
   longSentence: number;
   /** Adverbs by their ending, where the language marks them that way ("-ly"). */
   adverbSuffix?: string;
+  /** Patterns over-represented in LLM-written fiction; see prose/ai-patterns.ts. */
+  aiPatterns?: AiPatternRules;
+}
+
+export interface AiPatternRules {
+  /** Stock phrases, each counted on its own. `phrase` is the label in reports. */
+  phrases: { phrase: string; pattern: RegExp }[];
+  /** Nouns made from verbs or adjectives ("Bedeutung", "realisation", "das Warten"). */
+  nominalisations: RegExp[];
+  /** Matches of the patterns above that are ordinary concrete nouns ("Zeitung", "moment"). Lowercase. */
+  nominalisationExceptions?: string[];
+  /** Verbs that hedge what the narration states ("seemed", "schien"). */
+  hedges: RegExp;
 }
 
 export type MatterLabelKey =

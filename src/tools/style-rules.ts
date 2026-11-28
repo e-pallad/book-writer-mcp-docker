@@ -6,6 +6,7 @@ import { StyleGuide } from "../storage/schema";
 import { LanguageRules } from "../lang/types";
 import { wholeWordRegExp } from "../utils/text";
 import { narrationOnly } from "./voice";
+import { AiPatternReport, analyzeAiPatterns } from "../prose/ai-patterns";
 
 export interface StyleViolation {
   rule: string;
@@ -54,7 +55,7 @@ export function checkStyle(
   passage: string,
   guide: StyleGuide,
   rules: LanguageRules | null
-): { violations: StyleViolation[]; skipped: string[] } {
+): { violations: StyleViolation[]; skipped: string[]; aiPatterns?: AiPatternReport } {
   const violations: StyleViolation[] = [];
   const skipped: string[] = [];
   const narration = narrationOnly(passage);
@@ -131,5 +132,12 @@ export function checkStyle(
     }
   }
 
-  return { violations, skipped };
+  // AI-typical patterns are hints, never violations: they do not count
+  // towards the score. A passage is a slice of a chapter, so the per-chapter
+  // phrase limit is not applied to it; the per-thousand limits are.
+  const aiPatterns = rules
+    ? analyzeAiPatterns(passage, rules, { limits: guide.aiPatternLimits, wholeChapter: false }) ?? undefined
+    : undefined;
+
+  return { violations, skipped, ...(aiPatterns ? { aiPatterns } : {}) };
 }

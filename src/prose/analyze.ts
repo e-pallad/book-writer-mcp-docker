@@ -4,6 +4,7 @@
 // not errors: every one of these is sometimes exactly right.
 
 import { LanguageRules } from "../lang/types";
+import { AiPatternOptions, AiPatternReport, analyzeAiPatterns } from "./ai-patterns";
 import { narrationOnly } from "../tools/voice";
 import { condense } from "../utils/match";
 import { paragraphNumberAt, splitParagraphs, toNFC } from "../utils/text";
@@ -26,6 +27,8 @@ export interface ProseReport {
   /** Share of words spoken in dialogue. */
   dialogueShare: number;
   adverbs?: { count: number; perThousand: number; top: string[] };
+  /** Patterns over-represented in LLM-written fiction, where the language has rules for them. */
+  aiPatterns?: AiPatternReport;
   hints: string[];
 }
 
@@ -69,7 +72,8 @@ function sentencesOf(prose: string): string[] {
 export function analyzeProse(
   markdown: string,
   rules: LanguageRules,
-  names: string[] = []
+  names: string[] = [],
+  aiOptions: AiPatternOptions = {}
 ): ProseReport {
   const text = toNFC(markdown);
   // The prose without markup: headings, emphasis and scene breaks are not text.
@@ -194,6 +198,11 @@ export function analyzeProse(
     }
   }
 
+  // AI-typical patterns. Their hints only appear against limits the author
+  // has set; without limits the section is counts and context alone.
+  const aiPatterns = analyzeAiPatterns(prose, rules, aiOptions) ?? undefined;
+  if (aiPatterns) hints.push(...aiPatterns.hints);
+
   return {
     words,
     fillers: fillers.slice(0, 12),
@@ -214,6 +223,7 @@ export function analyzeProse(
     },
     dialogueShare,
     ...(adverbs ? { adverbs } : {}),
+    ...(aiPatterns ? { aiPatterns } : {}),
     hints,
   };
 }

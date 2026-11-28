@@ -244,6 +244,20 @@ export interface StyleGuide {
   recurringMotifs: string[];
   samplePassage: string;
   influences?: AuthorInfluence[];
+  /**
+   * Limits for the AI-typical patterns in book_prose_check. Without a limit
+   * the counts are reported and nothing is judged against them.
+   */
+  aiPatternLimits?: AiPatternLimits;
+}
+
+export interface AiPatternLimits {
+  /** Stock phrases ("a sense of", "unausgesprochen") per chapter. */
+  phrasesPerChapter?: number;
+  /** Nominalisations per 1,000 words. */
+  nominalisationsPer1000?: number;
+  /** Hedging verbs ("seemed", "schien") per 1,000 words. */
+  hedgesPer1000?: number;
 }
 
 export interface AuthorInfluence {

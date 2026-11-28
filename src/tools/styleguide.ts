@@ -32,9 +32,23 @@ export function registerStyleGuideTools(server: ToolServer): void {
       thingsToAvoid: z.array(z.string()).describe("Things to avoid in writing"),
       recurringMotifs: z.array(z.string()).describe("Recurring motifs"),
       samplePassage: z.string().describe("Sample passage for tone matching"),
+      aiPatternLimits: z
+        .object({
+          phrasesPerChapter: z.number().nonnegative().optional().describe("Stock phrases (\"a sense of\", \"unausgesprochen\") per chapter"),
+          nominalisationsPer1000: z.number().nonnegative().optional().describe("Nominalisations per 1,000 words"),
+          hedgesPer1000: z.number().nonnegative().optional().describe("Hedging verbs (\"seemed\", \"schien\") per 1,000 words"),
+        })
+        .optional()
+        .describe(
+          "Optional limits for the AI-typical patterns book_prose_check counts. Without a limit only the counts are reported. Left out, the limits already stored are kept."
+        ),
       brief: briefSchema,
     },
-    async ({ brief, ...guide }) => {
+    async ({ brief, aiPatternLimits, ...rest }) => {
+      // The limits are kept when the call leaves them out, so re-setting the
+      // guide's prose fields does not silently drop them.
+      const limits = aiPatternLimits ?? getStyleGuide()?.aiPatternLimits;
+      const guide = { ...rest, ...(limits ? { aiPatternLimits: limits } : {}) };
       await writeStyleGuide(guide);
       return writeReply(brief, { message: "Style guide saved.", guide }, { id: "style", status: "updated" });
     }
@@ -75,7 +89,7 @@ export function registerStyleGuideTools(server: ToolServer): void {
         throw new BookMCPError("No style guide found. Use book_style_set to create one.");
 
       const language = projectLanguage();
-      const { violations, skipped } = checkStyle(passage, guide, language.rules);
+      const { violations, skipped, aiPatterns } = checkStyle(passage, guide, language.rules);
 
       // Everything above judges the passage as prose. What follows judges one
       // character's dialogue inside it, which is a different question: the
@@ -159,6 +173,7 @@ export function registerStyleGuideTools(server: ToolServer): void {
                 ...(languageMessage ? { languageNote: languageMessage } : {}),
                 chapterId,
                 ...(voiceSummary ? { voice: voiceSummary } : {}),
+                ...(aiPatterns ? { aiPatterns } : {}),
               },
               null,
               2
