@@ -143,7 +143,11 @@ export function registerRevisionTools(server: ToolServer): void {
       brief: briefSchema,
     },
     async ({ preferred, variants, note, caseSensitive, brief }) => {
-      const cleaned = variants.map((v) => v.trim()).filter((v) => v && v !== preferred.trim());
+      // Ignoring case, "e-mail" is the preferred "E-Mail" itself, not a
+      // variant of it: kept, it reported every correct "E-Mail" as wrong.
+      const same = (a: string, b: string) =>
+        caseSensitive ? a === b : a.toLocaleLowerCase() === b.toLocaleLowerCase();
+      const cleaned = variants.map((v) => v.trim()).filter((v) => v && !same(v, preferred.trim()));
       if (!preferred.trim() || !cleaned.length) {
         throw new BookMCPError("Give the preferred spelling and at least one variant that differs from it.");
       }
@@ -212,7 +216,9 @@ export function registerRevisionTools(server: ToolServer): void {
         entries: sheet.entries.length,
         variants: variants.map((v) => ({
           ...v,
-          fix: `book_replace_text oldText="${v.variant}" newText="${v.preferred}" wholeWord=true`,
+          fix: `book_replace_text oldText="${v.variant}" newText="${v.preferred}" wholeWord=true${
+            sheet.entries.find((e) => e.preferred === v.preferred)?.caseSensitive === false ? " caseSensitive=false" : ""
+          }`,
         })),
         quotes,
         summary:

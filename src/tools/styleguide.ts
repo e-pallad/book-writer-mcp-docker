@@ -17,6 +17,7 @@ import { normalizeForCompare } from "../utils/text";
 import { languageNote, projectLanguage } from "../lang";
 import { checkStyle } from "./style-rules";
 import { briefSchema, writeReply } from "./brief";
+import { resolveCharacter } from "../storage/bible";
 
 export function registerStyleGuideTools(server: ToolServer): void {
   server.tool(
@@ -114,15 +115,7 @@ export function registerStyleGuideTools(server: ToolServer): void {
         if (!bible)
           throw new BookMCPError("No story bible found. Run book_init first.");
 
-        const needle = normalizeForCompare(characterId);
-        const character = bible.characters.find(
-          (c) =>
-            c.id === characterId ||
-            normalizeForCompare(c.name) === needle ||
-            c.aliases.some((a) => normalizeForCompare(a) === needle)
-        );
-        if (!character)
-          throw new BookMCPError(`Character "${characterId}" not found.`);
+        const character = resolveCharacter(bible, characterId);
 
         if (!character.voiceProfile) {
           voiceSummary = {
@@ -131,7 +124,11 @@ export function registerStyleGuideTools(server: ToolServer): void {
             note: `${character.name} has no voice profile. Add one with book_character_update to check their dialogue against it.`,
           };
         } else {
-          const dialogue = extractDialogue(passage, language.rules);
+          const dialogue = extractDialogue(
+            passage,
+            language.rules,
+            bible.characters.flatMap((c) => [c.name, ...c.aliases])
+          );
           if (!language.rules) skipped.push("speakerTags");
           const { own, others } = attributeDialogue(character, dialogue);
 

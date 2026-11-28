@@ -208,6 +208,14 @@ export function registerStoryBibleTools(server: ToolServer): void {
       // overwrite one another nor be handed the same id.
       const relationshipWarnings: string[] = [];
       await updateStoryBible((bible) => {
+        const same = bible.characters.filter(
+          (c) => normalizeForCompare(c.name) === normalizeForCompare(character.name)
+        );
+        if (same.length) {
+          relationshipWarnings.push(
+            `${same.map((c) => c.id).join(", ")} already ${same.length === 1 ? "has" : "have"} the name "${character.name}". Lookups by that name now refuse to guess; use the ids, or tell the two apart with book_character_update.`
+          );
+        }
         character.id = generateId(bible.characters, "char");
         character.relationships = resolveRelationships(bible, character.relationships, relationshipWarnings);
         bible.characters.push(character);

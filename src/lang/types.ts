@@ -42,6 +42,12 @@ export interface LanguageRules {
    * English, where "Kell said he would come" has Kell as the subject.
    */
   invertedSubjectPronouns?: string[];
+  /**
+   * Titles before a name in a dialogue tag — "said Mrs. Hale", "sagte Frau
+   * Berger" — skipped so the name after them is the speaker. Capitalised, as
+   * written, without the abbreviation's dot.
+   */
+  honorifics?: string[];
 
   /**
    * The days of the week, one entry per day, each listing the names that day
@@ -49,6 +55,11 @@ export interface LanguageRules {
    */
   weekdays: string[][];
   dayParts: Record<DayPart, string[]>;
+  /**
+   * Endings that make a weekday and a time of day one word, with the time
+   * they name: German "Samstagabend", "Sonntagmorgen". Lowercase.
+   */
+  weekdayCompounds?: Record<string, DayPart>;
 
   /** A physical trait and the words that contradict it. */
   traitOpposites: Record<string, string[]>;

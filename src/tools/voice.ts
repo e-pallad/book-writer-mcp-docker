@@ -25,18 +25,32 @@ export interface DialogueLine {
 // one a passage uses is decided by whichever mark comes first, because reading
 // German »…« with the French pairing captures the narration *between* two
 // lines of speech and treats it as dialogue.
+//
+// German quotes come first when a passage uses them at all. German closes
+// „…“ with “ and an inner ‚…‘ with ‘, the marks English opens with, so
+// trying the English pairs first read from the ‘ of ‚nein‘ to the apostrophe
+// of a later "geht’s" and took the narration in between for speech.
 function quotePairs(text: string): [string, string][] {
   const firstGuillemet = text.search(/[«»]/);
   const guillemets: [string, string] =
     firstGuillemet !== -1 && text[firstGuillemet] === "»" ? ["»", "«"] : ["«", "»"];
-  return [
+  const english: [string, string][] = [
     ['"', '"'],
     ["“", "”"], // “ ”
     ["‘", "’"], // ‘ ’
-    guillemets,
+  ];
+  const german: [string, string][] = [
     ["„", "“"], // „ “
     ["‚", "‘"], // ‚ ‘
   ];
+  return /[„‚]/.test(text) ? [...german, guillemets, ...english] : [...english, guillemets, ...german];
+}
+
+// ’ is also the apostrophe. Between two letters — "can’t", "geht’s" — it
+// is one, and never closes a quote: ‘I can’t believe it,’ is one line, not
+// "I can" followed by narration.
+function isApostrophe(text: string, at: number): boolean {
+  return text[at] === "’" && /\p{L}/u.test(text[at - 1] ?? "") && /\p{L}/u.test(text[at + 1] ?? "");
 }
 
 interface QuotedSpan {
@@ -68,7 +82,8 @@ function spansFor(text: string, [open, close]: [string, string]): QuotedSpan[] {
     if (start === -1) break;
     // A straight quote closes with the same character, so the search for the
     // closing mark starts after the opening one.
-    const end = text.indexOf(close, start + 1);
+    let end = text.indexOf(close, start + 1);
+    while (end !== -1 && isApostrophe(text, end)) end = text.indexOf(close, end + 1);
     if (end === -1) break;
 
     const inner = text.slice(start + 1, end);
@@ -117,13 +132,14 @@ export function narrationOnly(passage: string): string {
  */
 export function extractDialogue(
   passage: string,
-  rules: LanguageRules | null = en
+  rules: LanguageRules | null = en,
+  knownNames: string[] = []
 ): DialogueLine[] {
   const text = passage.normalize("NFC");
   return quotedSpans(text).map(({ start, end, open, close }) => ({
     text: text.slice(start + 1, end),
     raw: text.slice(start, end + 1),
-    speaker: rules ? speakerNear(text, start, end, open, close, rules) : undefined,
+    speaker: rules ? speakerNear(text, start, end, open, close, rules, knownNames) : undefined,
   }));
 }
 
@@ -141,7 +157,8 @@ function speakerNear(
   end: number,
   open: string,
   close: string,
-  rules: LanguageRules
+  rules: LanguageRules,
+  knownNames: string[] = []
 ): string | undefined {
   const rawBefore = text.slice(Math.max(0, start - 60), start);
   const rawAfter = text.slice(end + 1, end + 61);
@@ -150,7 +167,7 @@ function speakerNear(
   const after = truncateAtQuote(rawAfter, open, close, "first");
 
   for (const source of [after, before]) {
-    const name = speakerTagIn(source, rules);
+    const name = speakerTagIn(source, rules, knownNames);
     if (name) return name;
   }
   return undefined;
@@ -162,29 +179,55 @@ function speakerNear(
  * name: German capitalises every noun, and "Die Frau sagte" is not a
  * character called Frau.
  */
-export function speakerTagIn(source: string, rules: LanguageRules): string | undefined {
-  const notNames = new Set(rules.notNames.map((w) => w.toLowerCase()));
+export function speakerTagIn(source: string, rules: LanguageRules, knownNames: string[] = []): string | undefined {
+  const isName = nameFilter(rules, knownNames);
   // "Kell said" is preferred over "said Kell" when a window holds both.
   for (const pattern of tagPatterns(rules)) {
     for (const match of source.matchAll(pattern)) {
-      if (!notNames.has(match[1].toLowerCase())) return match[1];
+      if (isName(match[1]) && !invertedOpening(match, knownNames)) return match[1];
     }
   }
   return undefined;
 }
 
+/**
+ * "Kopfschüttelnd sagte Anna": a word before the verb with a name after it
+ * opened the sentence, and the name after the verb is the speaker — unless
+ * the word before is itself in the cast ("Anna fragte Tom").
+ */
+function invertedOpening(match: RegExpMatchArray, knownNames: string[]): boolean {
+  if (!match[2]) return false;
+  const known = new Set(knownNames.flatMap((n) => n.split(/\s+/)).map((w) => w.toLowerCase()));
+  return !known.has(match[1].toLowerCase());
+}
+
+/**
+ * Whether a tagged word can be a name. The list of words that never are
+ * ("dann", "will", "may") gives way to the cast: a character called Will or
+ * Ernst is a name when the story bible says so.
+ */
+function nameFilter(rules: LanguageRules, knownNames: string[]): (word: string) => boolean {
+  const notNames = new Set([...rules.notNames, ...(rules.honorifics ?? [])].map((w) => w.toLowerCase()));
+  const known = new Set(knownNames.flatMap((n) => n.split(/\s+/)).map((w) => w.replace(/[.,]$/, "").toLowerCase()));
+  return (word) => known.has(word.toLowerCase()) || !notNames.has(word.toLowerCase());
+}
+
 /** Every name a dialogue tag gives in a text, in order, repeats included. */
-export function speakerTagsIn(text: string, rules: LanguageRules): string[] {
-  return speakerTagMatches(text, rules).map((f) => f.name);
+export function speakerTagsIn(text: string, rules: LanguageRules, knownNames: string[] = []): string[] {
+  return speakerTagMatches(text, rules, knownNames).map((f) => f.name);
 }
 
 /** Like speakerTagsIn, with where in the text each tag begins. */
-export function speakerTagMatches(text: string, rules: LanguageRules): { at: number; name: string }[] {
-  const notNames = new Set(rules.notNames.map((w) => w.toLowerCase()));
+export function speakerTagMatches(
+  text: string,
+  rules: LanguageRules,
+  knownNames: string[] = []
+): { at: number; name: string }[] {
+  const isName = nameFilter(rules, knownNames);
   const found: { at: number; name: string }[] = [];
   for (const pattern of tagPatterns(rules)) {
     for (const match of text.matchAll(pattern)) {
-      if (!notNames.has(match[1].toLowerCase())) {
+      if (isName(match[1]) && !invertedOpening(match, knownNames)) {
         // "said Kell" begins at the verb; the position is the name's.
         found.push({ at: (match.index ?? 0) + Math.max(match[0].indexOf(match[1]), 0), name: match[1] });
       }
@@ -202,12 +245,22 @@ function tagPatterns(rules: LanguageRules): RegExp[] {
   const determiners = rules.determiners.length
     ? `(?<!(?<![\\p{L}])(?:${alternation(rules.determiners)})\\s+(?:\\p{Ll}[\\p{L}-]*\\s+){0,2})`
     : "";
+  // German puts the verb second: after an opening word the subject follows
+  // the verb, as a pronoun ("Dann sagte er") — then the word before it is
+  // not the speaker — or as a name ("Kopfschüttelnd sagte Anna"). A name
+  // after the verb is captured (group 2) so the caller can tell that from
+  // "Anna fragte Tom", where Anna is in the cast and speaks.
   const inverted = rules.invertedSubjectPronouns?.length
-    ? `(?!\\s+(?:${rules.invertedSubjectPronouns.join("|")})(?![\\p{L}]))`
+    ? `(?!\\s+(?:${rules.invertedSubjectPronouns.join("|")})(?![\\p{L}]))(?=(?:\\s+(\\p{Lu}[\\p{L}'’-]*))?)`
+    : "";
+  // "said Mrs. Hale", "sagte Frau Berger": the title is skipped, the name
+  // after it is the speaker.
+  const honorific = rules.honorifics?.length
+    ? `(?:(?:${rules.honorifics.map(escapeRegExp).join("|")})\\.?\\s+)?`
     : "";
   return [
     new RegExp(`${determiners}${name}\\s+(?:${verbs})(?![\\p{L}])${inverted}`, "gu"),
-    new RegExp(`(?<![\\p{L}])(?:${verbs})\\s+${name}`, "gu"),
+    new RegExp(`(?<![\\p{L}])(?:${verbs})\\s+${honorific}${name}`, "gu"),
   ];
 }
 

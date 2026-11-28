@@ -48,6 +48,12 @@ export const DEFAULT_EXCLUSIONS: readonly string[] = [
   "Feuer",
   // Correct with ss next to a long-vowel word the list below reports
   "Fussel",
+  // Compounds of a part ending in -a or -o and one starting with e
+  "Kamerae", "Mikroe", "Makroe", "Europae", "Radioe", "Stereoe", "Turboe",
+  "Monoe", "Pseudoe", "Infoe", "Euroe", "Ultrae", "Extrae", "Infrae", "Agrae",
+  // "Eis"/"Reis"/"weis" + a word in s-: ss, not ß
+  "Weissag", "Eissorte", "Eisschrank", "Eisscholle", "Eisschicht", "Eisstadion",
+  "Eisschnell", "Eisskulptur", "Eissport", "Reissack", "Reissuppe", "Preisschild",
 ];
 
 const VOWELS = "aeiouyäöü";
@@ -141,8 +147,12 @@ export function exclusionList(extra: string[] = []): string[] {
 /** Every word in `text` that looks like it has an umlaut or ß spelled out. */
 export function findSubstituteSpellings(
   text: string,
-  exclusions: string[] = exclusionList()
+  exclusions: string[] = exclusionList(),
+  options: { eszett?: boolean } = {}
 ): SubstituteSpelling[] {
+  // Swiss and Liechtenstein German write ss where Germany writes ß:
+  // "Strasse" is correct there, and only the umlauts are checked.
+  const eszett = options.eszett ?? true;
   const hits: SubstituteSpelling[] = [];
   for (const match of toNFC(text).matchAll(/\p{L}+/gu)) {
     const word = match[0];
@@ -151,7 +161,7 @@ export function findSubstituteSpellings(
 
     const pairs = suspectPairs(lower).filter(
       (at) =>
-        !(capitals && lower.slice(at, at + 2) === "ss") && !excluded(lower, at, exclusions)
+        !((capitals || !eszett) && lower.slice(at, at + 2) === "ss") && !excluded(lower, at, exclusions)
     );
     if (pairs.length) {
       hits.push({ index: match.index ?? 0, word, suggestion: withLetters(word, pairs) });

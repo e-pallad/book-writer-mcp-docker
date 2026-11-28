@@ -23,7 +23,12 @@ export const en: LanguageRules = {
     "answers", "called", "calls", "added", "adds", "snapped", "snaps",
     "growled", "growls", "murmured", "murmurs", "breathed", "offered",
   ],
-  determiners: [],
+  // "the Captain said", "her mother said": a noun, not a name.
+  determiners: ["the", "a", "an", "my", "your", "his", "her", "its", "our", "their", "this", "that"],
+  honorifics: [
+    "Mr", "Mrs", "Ms", "Miss", "Mx", "Dr", "Prof", "Professor", "Sir", "Dame", "Lord", "Lady",
+    "Captain", "Capt", "Officer", "Detective", "Inspector", "Sergeant", "Sgt",
+  ],
   notNames: [
     "the", "and", "but", "for", "not", "you", "all", "can", "had", "her",
     "was", "one", "our", "out", "are", "has", "his", "how", "its", "may",
@@ -39,6 +44,7 @@ export const en: LanguageRules = {
     "well", "what", "will", "also", "more", "must", "most", "went",
     // Pronouns: "He said" names nobody, exactly as "he said" does.
     "he", "we", "it", "i", "you",
+    "nobody", "somebody", "someone", "everyone", "everybody", "anyone", "anybody",
   ],
 
   weekdays: [["monday"], ["tuesday"], ["wednesday"], ["thursday"], ["friday"], ["saturday"], ["sunday"]],

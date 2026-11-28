@@ -1,7 +1,8 @@
 import { Registry, StoryBible, TimelineEvent } from "../storage/schema";
-import { normalizeForCompare, wholeWordRegExp } from "../utils/text";
+import { escapeRegExp, normalizeForCompare, wholeWordRegExp } from "../utils/text";
 import { LanguageRules } from "../lang/types";
 import { namesOf } from "./continuity-rules";
+import { narrationOnly } from "./voice";
 import { FlagDetail } from "./continuity-flag";
 import { snippetAt } from "../utils/match";
 
@@ -35,19 +36,42 @@ function firstMention(text: string, terms: string[]) {
   return best ? snippetAt(text, best.at, best.length, 60) : null;
 }
 
+// A weekday on its own or, where the language joins them, with a time of day
+// attached: "samstag", "samstagabend".
+function weekdayPattern(name: string, rules: LanguageRules): RegExp {
+  const suffixes = Object.keys(rules.weekdayCompounds ?? {});
+  const tail = suffixes.length ? `(?:${suffixes.map(escapeRegExp).join("|")})?s?` : "";
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}${tail}(?![\\p{L}\\p{N}_])`, "iu");
+}
+
 // A day by its first name, whichever of its names the text used: "Sonnabend"
 // and "Samstag" are the same day and must not contradict each other.
 function weekdaysIn(text: string, rules: LanguageRules): string[] {
   return rules.weekdays
-    .filter((names) => mentionedTerms(text, names).length > 0)
+    .filter((names) => names.some((name) => weekdayPattern(name, rules).test(text)))
     .map((names) => names[0]);
 }
 
 function dayPartsIn(text: string, rules: LanguageRules): string[] {
-  return Object.entries(rules.dayParts)
-    .filter(([, synonyms]) => mentionedTerms(text, synonyms).length > 0)
-    .map(([part]) => part);
+  const parts = new Set(
+    Object.entries(rules.dayParts)
+      .filter(([, synonyms]) => mentionedTerms(text, synonyms).length > 0)
+      .map(([part]) => part)
+  );
+  // The time of day inside a compound: "Samstagabend" is an evening.
+  const compounds = rules.weekdayCompounds ?? {};
+  if (Object.keys(compounds).length) {
+    const days = rules.weekdays.flat().map(escapeRegExp).join("|");
+    const suffixes = Object.keys(compounds).map(escapeRegExp).join("|");
+    const pattern = new RegExp(`(?<![\\p{L}])(?:${days})(${suffixes})s?(?![\\p{L}])`, "giu");
+    for (const match of text.matchAll(pattern)) parts.add(compounds[match[1].toLowerCase()]);
+  }
+  return [...parts];
 }
+
+// A flashback is out of chapter order on purpose. An event whose notes say so
+// is not reported as a chronology error.
+const FLASHBACK = /(?<![\p{L}])(?:flashback|rückblende|analepse)(?![\p{L}])/iu;
 
 /**
  * Cross-references a chapter against the events already logged for it and for
@@ -70,7 +94,6 @@ export function checkTimeline(
   const chapter = registry.chapters.find((c) => c.id === chapterId);
   if (!chapter) return { flags, skipped };
 
-  const normalizedContent = normalizeForCompare(content);
   // The chapter as written, for quoting a passage back.
   const text = content.normalize("NFC");
   const ownEvents = events.filter((e) => e.chapterId === chapterId);
@@ -83,6 +106,7 @@ export function checkTimeline(
   // of the prose.
   const placed = events.filter((e) => e.sortKey?.trim() && e.chapterId);
   for (const own of placed.filter((e) => e.chapterId === chapterId)) {
+    if (FLASHBACK.test(own.notes ?? "")) continue;
     for (const other of placed) {
       if (other.id === own.id || other.chapterId === chapterId) continue;
       const otherChapter = registry.chapters.find((c) => c.id === other.chapterId);
@@ -92,7 +116,9 @@ export function checkTimeline(
       const otherKey = other.sortKey!.trim();
 
       const chapterIsLater = chapter.order > otherChapter.order;
-      const eventIsEarlier = ownKey.localeCompare(otherKey) < 0;
+      // Plain code-unit order, as the schema promises for sortKeys:
+      // localeCompare put "B" after "a" and reordered punctuation.
+      const eventIsEarlier = ownKey < otherKey;
 
       if (chapterIsLater && eventIsEarlier) {
         flags.push({
@@ -104,22 +130,36 @@ export function checkTimeline(
           // A flashback is fixed in the notes instead; the suggestion says so.
           repair: { tool: "book_timeline_update", args: { eventId: own.id }, choose: "sortKey" },
           description: `"${own.event}" (${own.inStoryTime || ownKey}) is logged in ${chapter.id}, after ${otherChapter.id}, but happens before "${other.event}" (${other.inStoryTime || otherKey}) which is logged there.`,
-          suggestion: `Either this chapter is a flashback — note that in the event's notes — or one of the two sortKeys is wrong. Correct it with book_timeline_update.`,
+          suggestion: `Either this chapter is a flashback — write "Flashback" in the event's notes and it is no longer reported — or one of the two sortKeys is wrong. Correct it with book_timeline_update.`,
         });
+        // One flag per event: the first earlier event shows the problem.
+        break;
       }
     }
   }
 
-  // 2. The prose naming a different weekday or time of day than the event
+  // 2. The prose naming a different weekday or time of day than the events
   //    logged for this very chapter.
-  for (const event of rules ? ownEvents : []) {
-    if (!event.inStoryTime || !rules) continue;
-    const loggedTime = normalizeForCompare(event.inStoryTime);
+  //
+  // Compared against every event logged for the chapter together: a chapter
+  // with "Friday night" and "Saturday morning" events names both days, and
+  // each day used to flag the other event. Only the narration is read — a
+  // character saying "see you on Monday" puts nothing on Monday.
+  const narrated = normalizeForCompare(narrationOnly(content));
+  const timed = rules ? ownEvents.filter((e) => e.inStoryTime) : [];
+  const allLoggedDays = rules ? [...new Set(timed.flatMap((e) => weekdaysIn(normalizeForCompare(e.inStoryTime!), rules)))] : [];
+  const allLoggedParts = rules ? [...new Set(timed.flatMap((e) => dayPartsIn(normalizeForCompare(e.inStoryTime!), rules)))] : [];
+  let dayReported = false;
+  let partReported = false;
+  for (const event of timed) {
+    if (!rules) continue;
+    const loggedTime = normalizeForCompare(event.inStoryTime!);
 
     const loggedDays = weekdaysIn(loggedTime, rules);
-    const draftedDays = weekdaysIn(normalizedContent, rules);
-    const contradictingDays = draftedDays.filter((d) => !loggedDays.includes(d));
-    if (loggedDays.length && contradictingDays.length) {
+    const draftedDays = weekdaysIn(narrated, rules);
+    const contradictingDays = draftedDays.filter((d) => !allLoggedDays.includes(d));
+    if (!dayReported && loggedDays.length && contradictingDays.length) {
+      dayReported = true;
       const evidence = rules.weekdays
         .filter((names) => contradictingDays.includes(names[0]))
         .map((names) => firstMention(text, names))
@@ -139,15 +179,17 @@ export function checkTimeline(
     }
 
     const loggedParts = dayPartsIn(loggedTime, rules);
-    const draftedParts = dayPartsIn(normalizedContent, rules);
-    const contradictingParts = draftedParts.filter((p) => !loggedParts.includes(p));
+    const draftedParts = dayPartsIn(narrated, rules);
+    const contradictingParts = draftedParts.filter((p) => !allLoggedParts.includes(p));
     // Only when the draft names exactly one time of day: a chapter that spans
     // morning to night legitimately mentions several.
     if (
+      !partReported &&
       loggedParts.length &&
       draftedParts.length === 1 &&
       contradictingParts.length === 1
     ) {
+      partReported = true;
       const evidence = firstMention(text, (rules.dayParts as Record<string, string[]>)[contradictingParts[0]] ?? []);
       flags.push({
         type: "timeline",
@@ -184,7 +226,8 @@ export function checkTimeline(
       // Any name the character answers to, as a whole word: "Mara" is named
       // by a chapter that only says "Mara" for "Mara Vance", and an alias like
       // "Al" is not found inside "Almost".
-      const named = namesOf(character).some((name) => wholeWordRegExp(name).test(text));
+      // Case-sensitive: "the rose garden" does not name Rose.
+      const named = namesOf(character, rules).some((name) => wholeWordRegExp(name, "gu").test(text));
       if (!named) {
         flags.push({
           type: "timeline",

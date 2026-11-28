@@ -8,6 +8,15 @@ function words(list: string[], flags = "giu"): RegExp {
 
 const PRONOUNS = ["er", "sie", "es", "man", "ich"];
 
+// Words that start with ge- and end like a participle but are none.
+const NOT_PARTICIPLES = [
+  "gehen", "geben", "gewinnen", "geschehen", "gelten", "gelingen", "gehören",
+  "genießen", "gestehen", "gebären", "gedenken", "gefallen", "gelangen",
+  "geraten", "genesen", "gewähren", "gewöhnen", "gestatten", "gebrauchen",
+  "gegen", "genug", "gerade", "gestern", "gelegentlich", "gewiss", "genau",
+  "gemeinsam", "gern", "gesamt", "gelten",
+];
+
 // What shines: after or before "schien", it means "shone", not "seemed".
 const LIGHT = [
   "sonne", "mond", "licht", "lichter", "lampe", "lampen", "laterne", "laternen",
@@ -77,9 +86,17 @@ export const de: LanguageRules = {
   // werden, up to five words, then a participle with ge-. Participles without
   // ge- ("verkauft", "erzählt") are missed on purpose — the check is a nudge,
   // and a miss costs less than a false alarm.
-  passive: words([
-    "(?:wurde|wurden|wurdest|wurdet|wird|werden|worden)(?:\\s+[\\p{L}-]+){0,5}?\\s+ge\\p{L}+(?:t|en)",
-  ]),
+  //
+  // Case-sensitive, so the participle is lowercase: "Gedanken" and
+  // "Gesicht" are nouns. Words in ge- that are no participle are left out —
+  // the infinitives of the future ("wird er gehen", "werden gewinnen"),
+  // "gegen", "genau" — or "Morgen wird er gehen" read as passive.
+  passive: words(
+    [
+      `(?:[Ww]urde|[Ww]urden|[Ww]urdest|[Ww]urdet|[Ww]ird|[Ww]erden|[Ww]orden)(?:\\s+[\\p{L}-]+){0,5}?\\s+(?!(?:${NOT_PARTICIPLES.join("|")})(?![\\p{L}]))ge\\p{Ll}+(?:t|en)`,
+    ],
+    "gu"
+  ),
 
   speechVerbs: [
     "sagte", "sagt", "fragte", "fragt", "antwortete", "antwortet", "flüsterte",
@@ -105,6 +122,10 @@ export const de: LanguageRules = {
     "gegen", "ohne", "um", "durch",
   ],
   invertedSubjectPronouns: ["er", "sie", "es", "ich", "du", "wir", "ihr", "man"],
+  honorifics: [
+    "Frau", "Herr", "Herrn", "Fräulein", "Dr", "Doktor", "Prof", "Professor",
+    "Kommissar", "Kommissarin", "Inspektor", "Inspektorin", "Pfarrer",
+  ],
   // Capitalised at the start of a sentence, right before a verb of speech —
   // "Dann sagte er" — and never anyone's name.
   notNames: [
@@ -127,6 +148,16 @@ export const de: LanguageRules = {
     ["samstag", "sonnabend"],
     ["sonntag"],
   ],
+  // "Samstagabend", "Freitagnacht": weekday and time of day in one word.
+  weekdayCompounds: {
+    morgen: "morning",
+    früh: "morning",
+    vormittag: "morning",
+    mittag: "afternoon",
+    nachmittag: "afternoon",
+    abend: "evening",
+    nacht: "night",
+  },
   // Not bare "morgen": lowercased, it cannot be told apart from "tomorrow".
   dayParts: {
     morning: ["morgens", "am morgen", "frühmorgens", "morgengrauen", "morgendämmerung", "tagesanbruch", "sonnenaufgang", "vormittag", "vormittags"],

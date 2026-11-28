@@ -12,16 +12,30 @@ function known(items: { id: string }[], label: (item: never) => string): string 
   return items.map((item) => label(item as never)).join(", ") || "none";
 }
 
+/**
+ * A character by id, then by name, then by alias, then by one word of a name
+ * — each step only when it is unambiguous. Names and aliases used to be
+ * searched in one pass, so a character whose alias was "Mara" added before the
+ * one named Mara was found instead of her; two characters with the same name
+ * silently resolved to the first.
+ */
 export function findCharacter(bible: StoryBible, ref: string): Character | undefined {
   const needle = normalizeForCompare(ref.trim());
-  const exact =
-    bible.characters.find((c) => c.id === ref) ??
-    bible.characters.find(
-      (c) =>
-        normalizeForCompare(c.name) === needle ||
-        c.aliases.some((a) => normalizeForCompare(a) === needle)
-    );
-  if (exact) return exact;
+  const byId = bible.characters.find((c) => c.id === ref);
+  if (byId) return byId;
+  const steps: [string, (c: Character) => boolean][] = [
+    ["named", (c) => normalizeForCompare(c.name) === needle],
+    ["known as", (c) => c.aliases.some((a) => normalizeForCompare(a) === needle)],
+  ];
+  for (const [how, test] of steps) {
+    const found = bible.characters.filter(test);
+    if (found.length === 1) return found[0];
+    if (found.length > 1) {
+      throw new BookMCPError(
+        `Several characters are ${how} "${ref}": ${found.map((c) => `${c.name} (${c.id})`).join(", ")}. Use the id.`
+      );
+    }
+  }
 
   // "Mara" for "Mara Vance" — but only when no one else answers to it too.
   const byPart = bible.characters.filter((c) =>
