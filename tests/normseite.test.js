@@ -117,7 +117,14 @@ test("the Normseite: A4, Courier New, 60 × 30, a running head and a cover sheet
   assert.match(document, new RegExp(`w:left="${NORMSEITE.marginLeft}"`));
   assert.match(document, new RegExp(`<w:spacing w:line="${NORMSEITE.lineTwips}" w:lineRule="exact" w:after="0"/>`));
   assert.match(document, /<w:widowControl w:val="false"\/>/);
-  assert.match(document, /<w:titlePg\/>/, "no running head on the cover sheet");
+  // The cover sheet is a section of its own with an empty header; the text
+  // is numbered from 1, and starts on its own page without a blank one.
+  const sections = document.split("<w:sectPr");
+  assert.equal(sections.length - 1, 2, "a cover section and a text section");
+  assert.match(sections[2], /<w:pgNumType w:start="1"\/>/, "the first page of text is page 1");
+  assert.doesNotMatch(sections[1], /w:start=/, "the cover sheet carries no numbering");
+  const firstHeading = /<w:p><w:pPr><w:pStyle w:val="Heading1"\/>[\s\S]*?<\/w:pPr>/.exec(document)[0];
+  assert.doesNotMatch(firstHeading, /pageBreakBefore/, "no blank page after the cover");
   assert.match(styles, /Courier New/);
   assert.match(styles, /<w:sz w:val="24"\/>/, "12 pt, whatever was asked");
 
@@ -132,6 +139,7 @@ test("the Normseite: A4, Courier New, 60 × 30, a running head and a cover sheet
   const head = headers.find((h) => h.includes("Anna Autorin · Der Hafen"));
   assert.ok(head, "the running head names author and title");
   assert.match(head, /PAGE/);
+  assert.ok(headers.some((h) => !/PAGE/.test(h) && !h.includes("Der Hafen")), "an empty header for the cover sheet");
 });
 
 test("the Standard Manuscript Format: Letter, double-spaced, Surname / TITLE / page, #, END", async (t) => {

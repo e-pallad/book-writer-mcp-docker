@@ -214,20 +214,36 @@ function quotedTexts(blocks: Block[]): string[] {
 
 class Builder {
   readonly paragraphs: Paragraph[] = [];
+  /** How many paragraphs the cover sheet has, once endCover() is called. */
+  coverEnd = 0;
+  private breakSuppressed = false;
 
   constructor(
     private readonly book: AssembledBook,
     private readonly layout: DocxLayout
   ) {}
 
+  /**
+   * Ends the cover sheet: what follows goes in a section of its own, which
+   * starts on a new page by itself — so the page break the next paragraph
+   * asks for is dropped, or a blank page would follow the cover.
+   */
+  endCover(): void {
+    this.coverEnd = this.paragraphs.length;
+    this.breakSuppressed = true;
+  }
+
   private add(options: IParagraphOptions): void {
     const pitch = {
       line: this.layout.line,
       lineRule: this.layout.lineRule === "exact" ? LineRuleType.EXACT : LineRuleType.AUTO,
     };
+    const suppressBreak = this.breakSuppressed;
+    this.breakSuppressed = false;
     this.paragraphs.push(
       new Paragraph({
         ...options,
+        ...(suppressBreak && options.pageBreakBefore ? { pageBreakBefore: false } : {}),
         ...(this.layout.widowControl ? {} : { widowControl: false }),
         spacing: { ...pitch, after: 0, ...(options.spacing ?? {}) },
       })
@@ -482,14 +498,20 @@ export async function buildDocx(book: AssembledBook, layout: DocxLayout): Promis
   const headingRun = { font: layout.fontFamily, bold: layout.headingBold, color: "000000" };
 
   builder.titlePage();
+  // A manuscript's cover sheet is a section of its own, so the text after it
+  // can be numbered from 1: the first page of text is page 1, as Standard
+  // Manuscript Format and the Normseite count it (and as measureExtent's page
+  // count, which leaves the cover out, already did).
+  if (layout.runningHead) builder.endCover();
   for (const section of book.front.filter((s) => s.beforeContents)) builder.matter(section);
   if (layout.includeTableOfContents) builder.contents();
   for (const section of book.front.filter((s) => !s.beforeContents)) builder.matter(section);
   builder.bodyMatter();
   for (const section of book.back) builder.matter(section);
 
-  // Manuscripts carry a running head with the page number on every page but
-  // the cover sheet; the book layout numbers its pages in the footer.
+  // Manuscripts carry a running head with the page number on every page of
+  // text, none on the cover sheet; the book layout numbers its pages in the
+  // footer.
   const runningHead = layout.runningHead
     ? new Header({
         children: [
@@ -534,12 +556,25 @@ export async function buildDocx(book: AssembledBook, layout: DocxLayout): Promis
       },
     },
     sections: [
+      ...(runningHead
+        ? [
+            {
+              // The cover sheet: no running head, no page number.
+              properties: { page: { size: { width: layout.page.width, height: layout.page.height }, margin: layout.page.margin } },
+              headers: { default: new Header({ children: [] }) },
+              children: builder.paragraphs.slice(0, builder.coverEnd),
+            },
+          ]
+        : []),
       {
         properties: {
-          page: { size: { width: layout.page.width, height: layout.page.height }, margin: layout.page.margin },
-          ...(runningHead ? { titlePage: true } : {}),
+          page: {
+            size: { width: layout.page.width, height: layout.page.height },
+            margin: layout.page.margin,
+            ...(runningHead ? { pageNumbers: { start: 1 } } : {}),
+          },
         },
-        headers: runningHead ? { default: runningHead, first: new Header({ children: [] }) } : {},
+        headers: runningHead ? { default: runningHead } : {},
         footers: layout.includePageNumbers
           ? {
               default: new Footer({
@@ -552,7 +587,7 @@ export async function buildDocx(book: AssembledBook, layout: DocxLayout): Promis
               }),
             }
           : {},
-        children: builder.paragraphs,
+        children: runningHead ? builder.paragraphs.slice(builder.coverEnd) : builder.paragraphs,
       },
     ],
   });
