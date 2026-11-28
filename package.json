@@ -1,6 +1,6 @@
 {
   "name": "book-writer-mcp",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "MCP server for AI-assisted book and manuscript writing",
   "main": "dist/index.js",
   "scripts": {

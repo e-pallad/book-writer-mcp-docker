@@ -619,14 +619,24 @@ export function updateAuthorProfile(
 }
 
 /**
- * Replaces a whole document under its lock, for the tools that write a file
- * outright instead of amending it (book_style_set, book_outline_set, a first
- * cover spec or author profile).
+ * Replaces the style guide with what `build` makes of the stored one (null
+ * when there is none yet), reading and writing under the same lock — so a
+ * field that book_style_set does not take, such as the influences, cannot be
+ * lost to a concurrent book_style_add_influence between the read and the write.
  */
-export function writeStyleGuide(guide: StyleGuide): Promise<void> {
-  return withFileLock(mcpPath("style-guide.json"), () => saveStyleGuide(guide));
+export function replaceStyleGuide(build: (current: StyleGuide | null) => StyleGuide): Promise<StyleGuide> {
+  return withFileLock(mcpPath("style-guide.json"), () => {
+    const guide = build(getStyleGuide());
+    saveStyleGuide(guide);
+    return guide;
+  });
 }
 
+/**
+ * Replaces a whole document under its lock, for the tools that write a file
+ * outright instead of amending it (book_outline_set, a first cover spec or
+ * author profile).
+ */
 export function writeOutline(outline: Outline): Promise<void> {
   return withFileLock(mcpPath("outline.json"), () => saveOutline(outline));
 }
