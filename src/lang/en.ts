@@ -1,5 +1,10 @@
 import { LanguageRules } from "./types";
 
+// Whole words, Unicode-aware, case-insensitive.
+function phrase(body: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, "giu");
+}
+
 export const en: LanguageRules = {
   code: "en",
   name: "English",
@@ -78,4 +83,28 @@ export const en: LanguageRules = {
   ],
   longSentence: 35,
   adverbSuffix: "ly",
+
+  // From the LAMP corpus (Chakrabarty, Laban, Wu, CHI 2025): the phrases its
+  // professional editors found most over-represented in LLM paragraphs.
+  aiPatterns: {
+    phrases: [
+      { phrase: "unspoken", pattern: phrase("unspoken") },
+      { phrase: "weight of", pattern: phrase("weight\\s+of") },
+      { phrase: "sense of", pattern: phrase("sense\\s+of") },
+      { phrase: "a mix of", pattern: phrase("a\\s+mix\\s+of") },
+      { phrase: "a hint of", pattern: phrase("a\\s+hint\\s+of") },
+    ],
+    // At least three letters before the suffix, so "nation" and "moment" are
+    // not caught to begin with; the commonest concrete nouns that still are
+    // go in the exceptions.
+    nominalisations: [phrase("\\p{L}{3,}(?:tion|ment|ness)(?:s|es)?")],
+    nominalisationExceptions: [
+      "station", "lotion", "potion", "portion", "mention", "question",
+      "comment", "cement", "apartment", "garment", "segment", "fragment",
+      "document", "instrument", "monument", "basement", "pavement", "compartment",
+      "ornament", "parliament", "regiment", "sediment", "torment", "lament",
+      "business", "witness", "harness", "wilderness", "highness", "baroness",
+    ],
+    hedges: phrase("(?:seemed|appeared\\s+to)"),
+  },
 };

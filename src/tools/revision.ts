@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ToolServer } from "./tool-server";
-import { getStoryBible, getStylesheet, readChapterFile, updateRegistry, updateStylesheet } from "../storage/filestore";
+import { getStoryBible, getStyleGuide, getStylesheet, readChapterFile, updateRegistry, updateStylesheet } from "../storage/filestore";
 import { chaptersInOrder, requireProject, resolveChapter } from "../storage/chapters";
 import { ChapterMeta, RevisionPass } from "../storage/schema";
 import { BookMCPError } from "../utils/errors";
@@ -229,7 +229,7 @@ export function registerRevisionTools(server: ToolServer): void {
 
   server.tool(
     "book_prose_check",
-    "Line-edit analysis of a chapter or a passage: filler words, words echoed within a few lines, sentence lengths (average, spread, the longest), long paragraphs, the share of dialogue, and — in English — adverbs. Hints for revising, not errors.",
+    "Line-edit analysis of a chapter or a passage: filler words, words echoed within a few lines, sentence lengths (average, spread, the longest), long paragraphs, the share of dialogue, in English adverbs, and aiPatterns — stock phrases, nominalisations and hedging verbs that editors flag in LLM-written fiction, each with context. Limits for those come from the style guide's aiPatternLimits; without them only counts are reported. Hints for revising, not errors.",
     {
       chapterId: z.string().optional().describe("Chapter ID or title"),
       passage: z.string().optional().describe("Or a passage of text"),
@@ -250,7 +250,10 @@ export function registerRevisionTools(server: ToolServer): void {
       const text = chapter ? readChapterFile(chapter.filename) : passage!;
       // The cast's names repeat by nature; they are not echoes.
       const names = (getStoryBible()?.characters ?? []).flatMap((c) => [c.name, ...c.aliases]);
-      const report = analyzeProse(text, language.rules, names);
+      const report = analyzeProse(text, language.rules, names, {
+        limits: getStyleGuide()?.aiPatternLimits,
+        wholeChapter: chapter !== null,
+      });
       return jsonResult({
         ...(chapter ? { chapterId: chapter.id, title: chapter.title } : {}),
         language: language.tag,

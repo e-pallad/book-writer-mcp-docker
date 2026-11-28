@@ -182,6 +182,25 @@ Triggers: "write a book", "new chapter", "story bible", "my manuscript",
    it; the answer it gives is for the KDP publishing form, not for the book
 4. `book_export_epub` — build the file readers will get
 
+## Prose Patterns No Check Can Measure
+`book_prose_check` counts the measurable habits of machine-written fiction
+(`aiPatterns`: stock phrases, nominalisations, hedging verbs). These it
+cannot see, so watch for them while drafting:
+- No "as you know" dialogue: characters do not tell each other what both
+  already know so the reader can overhear it
+- The plain, precise word over the elevated one, unless the focal character
+  talks like that
+- Concrete names, numbers and places over categories: "a 1998 Passat", not
+  "an old car"
+- When two characters of the same gender share a paragraph, name the one you
+  mean instead of leaning on "he" or "she"
+- Do not hunt for synonyms to dodge a repetition; repeat the word or rebuild
+  the sentence
+- A formulaic image is a cliché wherever it appears, in dialogue, description
+  or a character's thoughts
+- Read `aiPatterns` hits in context and pass them on as hints; a limit is only
+  judged when the author has set `aiPatternLimits` in `book_style_set`
+
 ## Important Rules
 - Set the project language (`book_init language=...` or `book_project_update
   language=...`) before relying on style or continuity checks — they apply the
