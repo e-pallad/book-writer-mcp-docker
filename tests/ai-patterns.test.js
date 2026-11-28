@@ -107,15 +107,40 @@ test("German: -ung/-heit/-keit and nominalised infinitives, not diminutives or c
   assert.equal(analyzeAiPatterns("Sie ging zum gehen.", de).nominalisations.count, 0);
 });
 
-test("German: schien/schienen/wirkte/wirkten", () => {
+test("German: schien/schienen/wirkte/wirkten, but not light that shines", () => {
   const report = analyzeAiPatterns(DE_TEXT, de);
-  assert.deepEqual(report.hedges.hits.map((h) => h.match), ["schien", "wirkte", "schienen"]);
+  // "Die Lichter schienen hell" is shining, not seeming.
+  assert.deepEqual(report.hedges.hits.map((h) => h.match), ["schien", "wirkte"]);
+
+  const count = (s) => analyzeAiPatterns(s, de).hedges.count;
+  for (const literal of ["Die Sonne schien.", "Draußen schien die Sonne hell.", "Der Mond schien durch das Fenster.", "Das Licht der Laterne schien."]) {
+    assert.equal(count(literal), 0, literal);
+  }
+  for (const hedge of ["Er schien zu zögern.", "Sie schienen sich zu kennen.", "Die Stadt wirkte leer."]) {
+    assert.equal(count(hedge), 1, hedge);
+  }
+});
+
+test("German: masculine and concrete nouns in -en after zum/beim/das are not infinitives", () => {
+  const report = analyzeAiPatterns("Sie ging zum Hafen und zum Garten, das Kissen lag da. Beim Warten und zum Essen.", de);
+  assert.deepEqual(report.nominalisations.top.map((n) => n.word), ["Warten", "Essen"]);
 });
 
 test("a language without AI pattern rules gets no section", () => {
   const { aiPatterns, ...rest } = en;
   assert.equal(analyzeAiPatterns(EN_TEXT, rest), null);
   assert.equal(analyzeProse(EN_TEXT, rest).aiPatterns, undefined);
+});
+
+test("paragraph numbers are those of the chapter file, headings and scene breaks counted", () => {
+  // As book_chapter_read numbers them: 1 heading, 2 first, 3 scene break, 4 second.
+  const chapter = "# One\n\nFirst paragraph.\n\n***\n\nSecond paragraph. She seemed tired, with a sense of loss.";
+  const report = analyzeProse(chapter, en);
+  assert.equal(report.aiPatterns.hedges.hits[0].paragraph, 4);
+  assert.equal(report.aiPatterns.phrases[0].hits[0].paragraph, 4);
+
+  const echo = analyzeProse("# One\n\nIntro.\n\n***\n\nThe harbour was grey. The harbour was cold. The harbour slept.", en);
+  assert.equal(echo.repetitions.find((r) => r.word === "harbour").example.paragraph, 4);
 });
 
 // ---------------------------------------------------------------------------
@@ -171,7 +196,7 @@ test("a German book: book_prose_check counts the German patterns", async (t) => 
   await callJson(api, "book_chapter_create", { title: "Eins", synopsis: "s", content: `# Eins\n\n${DE_TEXT}` });
   const checked = await callJson(api, "book_prose_check", { chapterId: "Eins" });
   assert.equal(checked.aiPatterns.phraseTotal, 5);
-  assert.equal(checked.aiPatterns.hedges.count, 3);
+  assert.equal(checked.aiPatterns.hedges.count, 2);
   assert.ok(!checked.hints.some((h) => /limit/.test(h)));
 });
 
@@ -221,4 +246,9 @@ test("book_style_set keeps stored limits when the call leaves them out, and repl
   assert.deepEqual(stored.aiPatternLimits, { nominalisationsPer1000: 30 });
 
   await assert.rejects(callJson(api, "book_style_set", { ...GUIDE, aiPatternLimits: { hedgesPer1000: -1 } }));
+
+  // {} removes them instead of storing an empty object.
+  await callJson(api, "book_style_set", { ...GUIDE, aiPatternLimits: {} });
+  stored = await callJson(api, "book_style_get", {});
+  assert.equal(stored.aiPatternLimits, undefined);
 });

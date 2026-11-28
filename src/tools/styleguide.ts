@@ -40,7 +40,7 @@ export function registerStyleGuideTools(server: ToolServer): void {
         })
         .optional()
         .describe(
-          "Optional limits for the AI-typical patterns book_prose_check counts. Without a limit only the counts are reported. Left out, the limits already stored are kept."
+          "Optional limits for the AI-typical patterns book_prose_check counts. Without a limit only the counts are reported. Left out, the limits already stored are kept; pass {} to remove them."
         ),
       brief: briefSchema,
     },
@@ -50,10 +50,12 @@ export function registerStyleGuideTools(server: ToolServer): void {
       // optional here. Both are carried over from the stored guide.
       const guide = await replaceStyleGuide((current) => {
         const limits = aiPatternLimits ?? current?.aiPatternLimits;
+        // {} removes the limits rather than storing an empty object.
+        const hasLimits = !!limits && Object.values(limits).some((v) => v !== undefined);
         return {
           ...rest,
           ...(current?.influences?.length ? { influences: current.influences } : {}),
-          ...(limits ? { aiPatternLimits: limits } : {}),
+          ...(hasLimits ? { aiPatternLimits: limits } : {}),
         };
       });
       return writeReply(brief, { message: "Style guide saved.", guide }, { id: "style", status: "updated" });

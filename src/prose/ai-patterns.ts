@@ -106,7 +106,7 @@ export function analyzeAiPatterns(
       `${phraseTotal} stock phrases in this chapter (limit ${limits.phrasesPerChapter}) — most often ${phrases
         .slice(0, 3)
         .map((p) => `"${p.phrase}"`)
-        .join(", ")}. Say what the thing is instead of that there is a sense or a weight of it.`
+        .join(", ")}. Name the feeling or the thing itself rather than "a sense of" it.`
     );
   }
 

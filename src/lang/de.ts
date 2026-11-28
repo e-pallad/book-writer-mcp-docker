@@ -7,6 +7,12 @@ function words(list: string[], flags = "giu"): RegExp {
 }
 
 const PRONOUNS = ["er", "sie", "es", "man", "ich"];
+
+// What shines: after or before "schien", it means "shone", not "seemed".
+const LIGHT = [
+  "sonne", "mond", "licht", "lichter", "lampe", "lampen", "laterne", "laternen",
+  "stern", "sterne", "kerze", "kerzen", "scheinwerfer", "taschenlampe", "feuer",
+].join("|");
 const THIRD = ["er", "sie", "es", "man"];
 
 // Narrative verbs in the present and the preterite, third and first person.
@@ -198,12 +204,27 @@ export const de: LanguageRules = {
       // Not "-chen", which is a diminutive ("das Mädchen").
       words(["(?:[Dd]as|[Bb]eim|[Zz]um)\\s+\\p{Lu}\\p{Ll}+(?<!ch)en"], "gu"),
     ],
-    // Concrete things that happen to end in -ung.
     nominalisationExceptions: [
+      // Concrete things that happen to end in -ung.
       "zeitung", "wohnung", "heizung", "kleidung", "festung", "siedlung",
       "lichtung", "kreuzung", "zeichnung", "rechnung", "packung", "leitung",
       "regierung", "bedienung", "ladung", "rüstung", "brandung",
+      // Nouns in -en after "das", "beim" or "zum" that are not infinitives:
+      // "zum Hafen", "das Kissen".
+      "hafen", "garten", "boden", "ofen", "wagen", "regen", "magen", "rücken",
+      "felsen", "graben", "kragen", "schatten", "faden", "laden", "norden",
+      "süden", "westen", "osten", "morgen", "besen", "rasen", "segen", "bogen",
+      "balken", "haken", "brunnen", "daumen", "rahmen", "samen", "streifen",
+      "posten", "braten", "schinken", "nacken", "tropfen", "kasten", "schlitten",
+      "becken", "kissen", "laken", "eisen", "wappen", "examen",
     ],
-    hedges: words(["schien", "schienen", "wirkte", "wirkten"]),
+    // "schien" is also plain "shone": "Die Sonne schien", "Draußen schien
+    // der Mond". A light source within three words either side is that
+    // sense, not a hedge — at the price of missing the rare "Sie schien die
+    // Sonne zu meiden".
+    hedges: new RegExp(
+      `(?<![\\p{L}\\p{N}_])(?:wirkte|wirkten|(?<!(?:${LIGHT})(?:\\s+[\\p{L}-]+){0,3}\\s+)schien(?:en)?(?!(?:\\s+[\\p{L}-]+){0,3}\\s+(?:${LIGHT})(?![\\p{L}])))(?![\\p{L}\\p{N}_])`,
+      "giu"
+    ),
   },
 };
