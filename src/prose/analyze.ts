@@ -77,12 +77,21 @@ export function analyzeProse(
 ): ProseReport {
   const text = toNFC(markdown);
   // The prose without markup: headings, emphasis and scene breaks are not text.
-  const blocks = parseBlocks(text);
-  const prose = blocks
-    .flatMap((b) =>
-      b.type === "paragraph" ? [plainText(b.text)] : b.type === "blockquote" ? b.blocks.flatMap((x) => ("text" in x ? [plainText(x.text)] : [])) : []
-    )
-    .join("\n\n");
+  // Built one prose paragraph per paragraph of the source, so a paragraph
+  // number in the report can be mapped back to the one book_chapter_read
+  // fromParagraph expects — there the heading and a scene break count too.
+  const proseParagraphs = splitParagraphs(text).flatMap((p) => {
+    const plain = parseBlocks(p.text)
+      .flatMap((b) =>
+        b.type === "paragraph" ? [plainText(b.text)] : b.type === "blockquote" ? b.blocks.flatMap((x) => ("text" in x ? [plainText(x.text)] : [])) : []
+      )
+      .join(" ")
+      .trim();
+    return plain ? [{ text: plain, source: p.index }] : [];
+  });
+  const prose = proseParagraphs.map((p) => p.text).join("\n\n");
+  /** The source paragraph of the n-th prose paragraph. */
+  const sourceParagraph = (n: number) => proseParagraphs[n - 1]?.source ?? n;
   const words = countWords(prose);
   const perThousand = (n: number) => (words ? Math.round((n / words) * 10000) / 10 : 0);
   const hints: string[] = [];
@@ -126,7 +135,7 @@ export function analyzeProse(
       word,
       closeRepeats: entry.count,
       example: {
-        paragraph: paragraphNumberAt(prose, entry.at),
+        paragraph: sourceParagraph(paragraphNumberAt(prose, entry.at)),
         context: condense(prose.slice(Math.max(0, entry.at - 60), entry.at + 40)),
       },
     }));
@@ -150,7 +159,7 @@ export function analyzeProse(
     .slice(0, 5)
     .map((x) => ({
       words: x.words,
-      paragraph: paragraphNumberAt(prose, prose.indexOf(x.s)),
+      paragraph: sourceParagraph(paragraphNumberAt(prose, prose.indexOf(x.s))),
       excerpt: condense(x.s, 100),
     }));
   const monotonous = lengths.length >= 12 && spread < 3.5;
@@ -169,7 +178,7 @@ export function analyzeProse(
   const paragraphs = splitParagraphs(prose).filter((p) => p.text.trim());
   const paragraphWords = paragraphs.map((p) => countWords(p.text));
   const long = paragraphs
-    .map((p, i) => ({ paragraph: p.index, words: paragraphWords[i] }))
+    .map((p, i) => ({ paragraph: sourceParagraph(p.index), words: paragraphWords[i] }))
     .filter((p) => p.words > LONG_PARAGRAPH);
   if (long.length) {
     hints.push(`${long.length} paragraph(s) over ${LONG_PARAGRAPH} words — on a phone screen, a wall.`);
@@ -201,7 +210,12 @@ export function analyzeProse(
   // AI-typical patterns. Their hints only appear against limits the author
   // has set; without limits the section is counts and context alone.
   const aiPatterns = analyzeAiPatterns(prose, rules, aiOptions) ?? undefined;
-  if (aiPatterns) hints.push(...aiPatterns.hints);
+  if (aiPatterns) {
+    for (const hit of [...aiPatterns.phrases.flatMap((p) => p.hits), ...aiPatterns.hedges.hits]) {
+      hit.paragraph = sourceParagraph(hit.paragraph);
+    }
+    hints.push(...aiPatterns.hints);
+  }
 
   return {
     words,

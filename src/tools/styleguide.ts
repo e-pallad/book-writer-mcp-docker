@@ -3,8 +3,8 @@ import { ToolServer } from "./tool-server";
 import {
   getStoryBible,
   getStyleGuide,
+  replaceStyleGuide,
   updateStyleGuide,
-  writeStyleGuide,
 } from "../storage/filestore";
 import {
   attributeDialogue,
@@ -21,7 +21,7 @@ import { briefSchema, writeReply } from "./brief";
 export function registerStyleGuideTools(server: ToolServer): void {
   server.tool(
     "book_style_set",
-    "Set the full style guide for the book",
+    "Set the full style guide for the book. Author influences (book_style_add_influence) and aiPatternLimits, when left out, are kept as stored.",
     {
       voice: z.string().describe("Voice description"),
       pov: z.string().describe("Point of view"),
@@ -40,16 +40,24 @@ export function registerStyleGuideTools(server: ToolServer): void {
         })
         .optional()
         .describe(
-          "Optional limits for the AI-typical patterns book_prose_check counts. Without a limit only the counts are reported. Left out, the limits already stored are kept."
+          "Optional limits for the AI-typical patterns book_prose_check counts. Without a limit only the counts are reported. Left out, the limits already stored are kept; pass {} to remove them."
         ),
       brief: briefSchema,
     },
     async ({ brief, aiPatternLimits, ...rest }) => {
-      // The limits are kept when the call leaves them out, so re-setting the
-      // guide's prose fields does not silently drop them.
-      const limits = aiPatternLimits ?? getStyleGuide()?.aiPatternLimits;
-      const guide = { ...rest, ...(limits ? { aiPatternLimits: limits } : {}) };
-      await writeStyleGuide(guide);
+      // Re-setting the guide's prose fields must not drop what this tool does
+      // not take: the influences have their own tools, and the limits are
+      // optional here. Both are carried over from the stored guide.
+      const guide = await replaceStyleGuide((current) => {
+        const limits = aiPatternLimits ?? current?.aiPatternLimits;
+        // {} removes the limits rather than storing an empty object.
+        const hasLimits = !!limits && Object.values(limits).some((v) => v !== undefined);
+        return {
+          ...rest,
+          ...(current?.influences?.length ? { influences: current.influences } : {}),
+          ...(hasLimits ? { aiPatternLimits: limits } : {}),
+        };
+      });
       return writeReply(brief, { message: "Style guide saved.", guide }, { id: "style", status: "updated" });
     }
   );
