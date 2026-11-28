@@ -29,6 +29,8 @@ services:
     environment:
       BOOK_PROJECT_DIR: /app/data
       PREVIEW_PORT: "${PREVIEW_PORT:-3457}"
+      # Hostnames the view answers to besides localhost and IP addresses.
+      PREVIEW_ALLOWED_HOSTS: "${PREVIEW_ALLOWED_HOSTS:-}"
     ports:
       - "${PREVIEW_PORT:-3457}:${PREVIEW_PORT:-3457}"
     volumes:

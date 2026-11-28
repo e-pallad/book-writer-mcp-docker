@@ -7,6 +7,7 @@ import { BookMCPError } from "../utils/errors";
 import { markdownToHtml } from "../utils/markdown";
 import { buildReaderPage } from "../preview/page";
 import { compileManuscript } from "../preview/manuscript";
+import { resolveOutputPath } from "../storage/output";
 
 // The live server is real TypeScript bundled by esbuild rather than a string
 // built at run time, so book_preview_server copies that bundle into the
@@ -50,7 +51,7 @@ export function registerPreviewTools(server: ToolServer): void {
     "book_preview",
     "Generate a beautiful HTML preview of the manuscript for reading in a browser",
     {
-      outputPath: z.string().optional().describe("Output HTML file path (default: ./preview.html)"),
+      outputPath: z.string().optional().describe("Output HTML file path (a file inside the project folder, relative to it; default: preview.html)"),
       chapters: z
         .array(z.string())
         .optional()
@@ -61,8 +62,7 @@ export function registerPreviewTools(server: ToolServer): void {
       if (!registry)
         throw new BookMCPError("No book project found. Run book_init first.");
 
-      const projectDir = process.env.BOOK_PROJECT_DIR || process.cwd();
-      const outPath = outputPath || path.join(projectDir, "preview.html");
+      const outPath = resolveOutputPath(outputPath, "preview.html", [".html", ".htm"]);
 
       const { markdown, wordCount: wc, chapterCount, warnings } = compileManuscript(registry, chapters);
       const htmlContent = markdownToHtml(markdown);

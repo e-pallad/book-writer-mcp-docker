@@ -20,6 +20,7 @@ import { assembleBook, chapterEntry, partEntry } from "../export/assemble";
 import { RenderedMatter } from "../export/matter";
 import { selectChapters } from "../export/select";
 import { isValidLanguageTag, labelsFor, Labels, projectLanguage } from "../lang";
+import { resolveOutputPath } from "../storage/output";
 
 // EPUB3 requires dcterms:modified to the second, with no fractional part.
 function epubTimestamp(date: Date): string {
@@ -301,7 +302,7 @@ export function registerEpubTools(server: ToolServer): void {
       outputPath: z
         .string()
         .optional()
-        .describe("Output file path (default: ./manuscript.epub)"),
+        .describe("Output file path (a file inside the project folder, relative to it; default: manuscript.epub)"),
       includeChapters: z
         .array(z.string())
         .optional()
@@ -341,9 +342,7 @@ export function registerEpubTools(server: ToolServer): void {
         throw new BookMCPError("No chapters to export.");
       }
 
-      const outPath =
-        outputPath ||
-        path.join(process.env.BOOK_PROJECT_DIR || process.cwd(), "manuscript.epub");
+      const outPath = resolveOutputPath(outputPath, "manuscript.epub", [".epub"]);
 
       // The author profile is the more considered name when there is one; the
       // registry's author is what book_init was given in passing.

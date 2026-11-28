@@ -53,18 +53,38 @@ interface Rename {
   to: string;
 }
 
-/** Applies whole-word renames to a string, returning the text and the count. */
-function renameIn(text: string, renames: Rename[]): { text: string; count: number } {
-  let result = text;
-  let count = 0;
+/**
+ * Applies whole-word renames to a string, returning the text and the count.
+ *
+ * All renames are matched in one pass over the original text, longest first,
+ * so one rename never runs over the output of another: renaming "Mara Vance"
+ * to "Mara Vance-Reed" with the part "Vance" → "Vance-Reed" gives "Mara
+ * Vance-Reed", not "Mara Vance-Reed-Reed"; swapping "Anna Berg" to "Berg
+ * Anna" swaps instead of collapsing to "Anna Anna". A hyphen between letters
+ * joins a name: "Mara" does not match inside "Mara-Lena". A hyphen with no
+ * letter after it ("»Mara-«", a broken-off word) still ends the name.
+ */
+export function renameIn(text: string, renames: Rename[]): { text: string; count: number } {
+  const targets = new Map<string, string>();
   for (const { from, to } of renames) {
-    const matches = findText(result, from, { wholeWord: true, caseSensitive: true });
-    if (matches.length) {
-      result = spliceMatches(toNFC(result), matches, to);
-      count += matches.length;
-    }
+    const key = toNFC(from);
+    if (key && !targets.has(key)) targets.set(key, to);
   }
-  return { text: result, count };
+  if (!targets.size) return { text, count: 0 };
+  const alternation = [...targets.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}_]|\\p{L}-)(?:${alternation})(?![\\p{L}\\p{N}_]|-\\p{L})`,
+    "gu"
+  );
+  let count = 0;
+  const result = toNFC(text).replace(pattern, (match) => {
+    count++;
+    return targets.get(match) ?? match;
+  });
+  return { text: count ? result : text, count };
 }
 
 /**
@@ -543,7 +563,9 @@ export function registerBookEditTools(server: ToolServer): void {
           bible.characters
             .filter((c) => c.id !== character.id)
             .flatMap((c) => [c.name, ...c.aliases])
-            .flatMap((n) => n.split(/\s+/))
+            // "Mara-Lena" is a name of its own, but its parts are words
+            // another character answers to.
+            .flatMap((n) => n.split(/[\s-]+/))
             .map((w) => normalizeForCompare(w))
         );
         oldParts.forEach((part, i) => {
@@ -555,6 +577,7 @@ export function registerBookEditTools(server: ToolServer): void {
           renames.push({ from: part, to: newParts[i] });
         });
       }
+      const partRenames = renames.slice(1);
       if (includeGenitive) {
         for (const { from, to } of [...renames]) renames.push({ from: `${from}s`, to: `${to}s` });
       }
@@ -596,6 +619,15 @@ export function registerBookEditTools(server: ToolServer): void {
               skippedParts: skippedParts.map(
                 (part) => `"${part}" on its own was left alone: another character's name contains it.`
               ),
+            }
+          : {}),
+        // German capitalises every noun, so the case-sensitive match that
+        // keeps "Wolf" apart from "wolf" in English protects nothing there.
+        ...(partRenames.length && baseLanguage(projectLanguage().tag) === "de"
+          ? {
+              partsWarning: `Each part is also renamed on its own (${partRenames
+                .map((r) => `"${r.from}" → "${r.to}"`)
+                .join(", ")}). In German every noun is capitalised, so a part that is also a word — "Wolf", "Berg", "Koch" — is renamed wherever that noun appears. Check the dry run, or pass renameParts=false.`,
             }
           : {}),
         ...(unreplaced.size

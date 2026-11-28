@@ -51,7 +51,10 @@ export function secretsMatch(provided: string, expected: string): boolean {
 /**
  * OAuth state persisted next to the book data, so a container restart does not
  * disconnect an already-authorized connector. Codes and tokens are keyed by
- * their SHA-256 digest, so the file never holds a usable credential.
+ * their SHA-256 digest, so the file holds no usable code or token. Registered
+ * clients are stored as the SDK hands them over: a confidential client's
+ * client_secret is in the file as issued, so keep it readable by the server
+ * user only (it is written with mode 0600).
  *
  * Unlike the project's JSON documents this class needs no async lock. It holds
  * the whole store in memory and every mutator is synchronous — read, change,
@@ -157,7 +160,7 @@ export class OAuthStore {
     this.save();
   }
 
-  /** Drops codes and access tokens that are already past their expiry. */
+  /** Drops codes and tokens that are already past their expiry. */
   pruneExpired(): void {
     const now = Date.now();
     let changed = false;
@@ -168,10 +171,12 @@ export class OAuthStore {
         changed = true;
       }
     }
-    for (const [key, record] of Object.entries(this.data.accessTokens)) {
-      if (record.expiresAt && record.expiresAt * 1000 <= now) {
-        delete this.data.accessTokens[key];
-        changed = true;
+    for (const tokens of [this.data.accessTokens, this.data.refreshTokens]) {
+      for (const [key, record] of Object.entries(tokens)) {
+        if (record.expiresAt && record.expiresAt * 1000 <= now) {
+          delete tokens[key];
+          changed = true;
+        }
       }
     }
 

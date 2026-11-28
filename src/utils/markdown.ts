@@ -56,7 +56,29 @@ export type Block =
 
 // Up to three spaces of indent, one to six "#", then the text. "#" alone is a
 // scene break, not an empty heading, which is why the text is required.
-const HEADING = /^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+//
+// The pattern only splits off the opening hashes; the closing sequence is
+// trimmed in code by atxHeadingText. Matching it in the pattern as well —
+// "(.+?)[ \t]*#*[ \t]*$" — backtracked catastrophically on a heading line with
+// a long run of blanks before other text: seconds of a blocked server for a
+// few thousand spaces.
+const HEADING = /^[ \t]{0,3}(#{1,6})[ \t]+(.*)$/;
+
+/**
+ * The text of an ATX heading after its opening hashes and the blank after
+ * them: trailing blanks and an optional closing run of "#" removed. As in
+ * CommonMark the closing hashes only count after a blank, so "# Kapitel C#"
+ * keeps its "#". Linear in the length of the line.
+ */
+export function atxHeadingText(rest: string): string {
+  let text = rest.trimEnd();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#") end--;
+  if (end < text.length && (end === 0 || text[end - 1] === " " || text[end - 1] === "\t")) {
+    text = text.slice(0, end).trimEnd();
+  }
+  return text;
+}
 const QUOTE = /^[ \t]{0,3}>[ \t]?(.*)$/;
 
 /**
@@ -109,12 +131,13 @@ export function parseBlocks(md: string): Block[] {
     }
 
     const heading = HEADING.exec(line);
-    if (heading) {
+    const headingText = heading ? atxHeadingText(heading[2]) : "";
+    if (heading && headingText) {
       flushParagraph();
       blocks.push({
         type: "heading",
         level: heading[1].length,
-        text: heading[2],
+        text: headingText,
       });
       continue;
     }
@@ -321,12 +344,13 @@ export function inlineMarkdownToHtml(text: string, options: MarkdownOptions = {}
 }
 
 // The chapter's own "# Title" line, when the file opens with one.
-const LEADING_HEADING = /^\s*[ \t]{0,3}#[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|$)/;
+const LEADING_HEADING = /^\s*[ \t]{0,3}#[ \t]+([^\r\n]*)/;
 
 /** The text of the heading a chapter file opens with, or null. */
 export function leadingHeadingText(md: string): string | null {
   const match = LEADING_HEADING.exec(md);
-  return match ? match[1] : null;
+  const text = match ? atxHeadingText(match[1]) : "";
+  return text || null;
 }
 
 /**

@@ -13,6 +13,32 @@ import { decodeHtmlEntities } from "../utils/text";
 import { countWords } from "../utils/wordcount";
 import { briefSchema, writeReply } from "./brief";
 
+/**
+ * The server fetches this URL itself, so it must be LinkedIn and nothing
+ * else: an arbitrary URL would let a client make the server request its own
+ * network (localhost, the NAS's admin page, a cloud metadata address) and read
+ * the answer back through the profile it stores.
+ */
+export function isLinkedInUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  return (
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    (url.port === "" || url.port === "443") &&
+    (host === "linkedin.com" || host.endsWith(".linkedin.com"))
+  );
+}
+
+// Redirects are followed by hand, each target checked like the first URL.
+const MAX_REDIRECTS = 5;
+
 async function fetchLinkedInProfile(url: string): Promise<Partial<AuthorProfile>> {
   // Normalize the URL
   const cleanUrl = url.replace(/\/$/, "");
@@ -20,15 +46,29 @@ async function fetchLinkedInProfile(url: string): Promise<Partial<AuthorProfile>
   // Try fetching the public LinkedIn page
   // LinkedIn returns limited data for public profiles, but enough for a bio
   try {
-    const response = await fetch(cleanUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
-      redirect: "follow",
-    });
+    let target = cleanUrl;
+    let response: Response | undefined;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      response = await fetch(target, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+        redirect: "manual",
+      });
+      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+      if (!location) break;
+      const next = new URL(location, target).href;
+      // A redirect off LinkedIn is not followed.
+      if (!isLinkedInUrl(next)) return { linkedinUrl: cleanUrl };
+      target = next;
+    }
+
+    if (!response || !response.ok) {
+      return { linkedinUrl: cleanUrl };
+    }
 
     if (!response.ok) {
       return { linkedinUrl: cleanUrl };
@@ -262,7 +302,12 @@ export function registerAuthorTools(server: ToolServer): void {
         throw new BookMCPError("No book project found. Run book_init first.");
 
       // Fetch LinkedIn data
-      const linkedinData = await fetchLinkedInProfile(linkedinUrl);
+      if (!isLinkedInUrl(linkedinUrl.trim())) {
+        throw new BookMCPError(
+          `"${linkedinUrl}" is not a LinkedIn profile URL. Give one like https://www.linkedin.com/in/username — the server only fetches from linkedin.com.`
+        );
+      }
+      const linkedinData = await fetchLinkedInProfile(linkedinUrl.trim());
 
       const profile: AuthorProfile = {
         name: overrideName || linkedinData.name || registry.author,

@@ -87,6 +87,10 @@ docker compose up --build
 
 Your book lives in `./data` on the host, mounted at `/app/data` in the container and exposed to the server as `BOOK_PROJECT_DIR`. Everything the tools write — `chapters/`, `.book-mcp/`, `manuscript.md`, `manuscript.docx` — lands there and survives a rebuild.
 
+The server runs as the image's `node` user (uid 1000), not as root. If Docker creates `./data` for you, it is owned by root and every write fails with `EACCES`; create it first and hand it over: `mkdir -p data && sudo chown 1000:1000 data`.
+
+Exports (`book_export_markdown`, `book_export_docx`, `book_export_epub`, `book_dashboard_export`, `book_preview`, `book_expose_generate`) write only inside this folder. An `outputPath` is taken relative to it, and a path outside it, into `.book-mcp/` or `chapters/`, or with the wrong file ending is refused.
+
 `docker-compose.yml` reads `MCP_AUTH_TOKEN`, `PORT`, `MCP_PUBLIC_URL`, `MCP_OAUTH_PASSPHRASE` and `CLOUDFLARE_TUNNEL_TOKEN` from `.env`. `GET /health` is unauthenticated and returns the session count, which is handy for a proxy or an orchestrator health check.
 
 To run it without Docker:
@@ -167,6 +171,8 @@ Plain HTTP is not accepted, so terminate TLS at the proxy or tunnel. Treat the b
 #### Browser view (local network)
 
 `docker compose up` also starts `book-preview`, a view of the same book on `PREVIEW_PORT` (default 3457): the manuscript at `http://<host>:3457/` and the dashboard at `http://<host>:3457/dashboard`. Both are rebuilt from the chapter files on every request. Both pages update themselves only when their content changes. The data folder is mounted writable for one reason: passages marked for revision in the reader are saved as notes (`.book-mcp/notes.json`). The view never edits chapters.
+
+The view answers to `localhost` and to IP addresses (`http://192.168.1.20:3457`). To open it by a hostname such as `nas.local`, add that name to `PREVIEW_ALLOWED_HOSTS` (comma-separated); any other hostname gets a 403. The view has no login, so this is what keeps a website you visit from reading the book through DNS rebinding.
 
 It has **no login**. Keep it on the local network and never point the Cloudflare tunnel (or a public reverse proxy) at this port.
 

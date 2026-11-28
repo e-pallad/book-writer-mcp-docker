@@ -9,6 +9,7 @@ import { describeSelection, selectChapters } from "../export/select";
 import { buildDocx, layoutFor } from "../export/docx";
 import { measureExtent } from "../export/normseite";
 import { assembleBook, bookToMarkdown } from "../export/assemble";
+import { resolveOutputPath } from "../storage/output";
 
 function projectDir(): string {
   return process.env.BOOK_PROJECT_DIR || process.cwd();
@@ -26,7 +27,7 @@ export function registerExportTools(server: ToolServer): void {
     "book_export_markdown",
     "Compile the book into a single markdown file: title block, front matter, chapters in order (with part headings and chapter numbers when set), back matter.",
     {
-      outputPath: z.string().optional().describe("Output file path (default: ./manuscript.md)"),
+      outputPath: z.string().optional().describe("Output file path (a file inside the project folder, relative to it; default: manuscript.md)"),
       includeChapters: includeChaptersSchema,
       includeFrontMatter: z
         .boolean()
@@ -39,7 +40,7 @@ export function registerExportTools(server: ToolServer): void {
       if (!registry)
         throw new BookMCPError("No book project found. Run book_init first.");
 
-      const outPath = outputPath || path.join(projectDir(), "manuscript.md");
+      const outPath = resolveOutputPath(outputPath, "manuscript.md", [".md", ".markdown", ".txt"]);
       const chapters = selectChapters(registry, includeChapters);
       const book = assembleBook(registry, chapters, { includeMatter: includeFrontMatter });
       const markdown = bookToMarkdown(book, { titleBlock: includeFrontMatter });
@@ -75,7 +76,7 @@ export function registerExportTools(server: ToolServer): void {
     "book_export_docx",
     "Compile the book into a .docx. preset='book' (default) is a book to read: title page, front matter, table of contents, part pages, every chapter on a new page, back matter, with the chapter markdown turned into real Word formatting. preset='normseite' is the German submission manuscript: A4, Courier New 12 pt, 30 lines of 60 characters, a running head, a cover sheet with the extent in Normseiten. preset='standard_manuscript' is the English-language Standard Manuscript Format: US Letter, 12 pt, double-spaced, 1-inch margins, 'Surname / TITLE / page' header, chapters a third of the way down, '#' scene breaks, END.",
     {
-      outputPath: z.string().optional().describe("Output file path (default: ./manuscript.docx)"),
+      outputPath: z.string().optional().describe("Output file path (a file inside the project folder, relative to it; default: manuscript.docx)"),
       preset: z
         .enum(["book", "normseite", "standard_manuscript"])
         .optional()
@@ -113,7 +114,7 @@ export function registerExportTools(server: ToolServer): void {
       if (!registry)
         throw new BookMCPError("No book project found. Run book_init first.");
 
-      const outPath = outputPath || path.join(projectDir(), "manuscript.docx");
+      const outPath = resolveOutputPath(outputPath, "manuscript.docx", [".docx"]);
       const selected = selectChapters(registry, includeChapters);
       const manuscript = preset !== "book";
       const notes: string[] = [];

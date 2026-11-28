@@ -166,6 +166,35 @@ function isSameOriginJson(req: http.IncomingMessage): boolean {
   }
 }
 
+/**
+ * Which Host headers the server answers. The preview has no login, so what
+ * stands between it and any website the author visits is the Host header: a
+ * page that rebinds its own hostname to this machine (DNS rebinding) can read
+ * same-origin, but its requests then carry its own hostname. So the server
+ * answers only to names that cannot be rebound — localhost, and an IP address
+ * typed as such (the usual http://<nas-ip>:3457) — plus the hostnames listed
+ * in PREVIEW_ALLOWED_HOSTS, comma-separated ("nas.local,books.home").
+ */
+export function isAllowedHost(hostHeader: string | undefined, allowed = allowedHostsFromEnv()): boolean {
+  if (!hostHeader) return false;
+  let host = hostHeader.trim().toLowerCase();
+  if (host.startsWith("[")) {
+    // IPv6 literal, "[::1]:3457".
+    return /^\[[0-9a-f:.]+\](?::\d+)?$/.test(host);
+  }
+  host = host.replace(/:\d+$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true;
+  return allowed.includes(host.replace(/\.$/, ""));
+}
+
+function allowedHostsFromEnv(): string[] {
+  return (process.env.PREVIEW_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, ""))
+    .filter(Boolean);
+}
+
 async function handleNotePost(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   if (!isSameOriginJson(req)) {
     send(res, 403, "application/json; charset=utf-8", JSON.stringify({ error: "Forbidden." }));
@@ -202,8 +231,19 @@ function send(
 }
 
 export function createPreviewServer(refreshSeconds = DEFAULT_REFRESH_SECONDS) {
+  const allowedHosts = allowedHostsFromEnv();
   return http.createServer((req, res) => {
     const url = (req.url || "/").split("?")[0];
+
+    if (!isAllowedHost(req.headers.host, allowedHosts)) {
+      send(
+        res,
+        403,
+        "text/plain; charset=utf-8",
+        `This preview only answers to localhost, an IP address, or a hostname listed in PREVIEW_ALLOWED_HOSTS. Add "${String(req.headers.host ?? "").replace(/:\d+$/, "")}" there to open it by that name.`
+      );
+      return;
+    }
 
     if (req.method === "GET" && url === "/api/notes") {
       try {

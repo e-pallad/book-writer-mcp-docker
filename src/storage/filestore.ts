@@ -21,7 +21,7 @@ import {
 } from "./schema";
 import { BookMCPError } from "../utils/errors";
 import { toNFC } from "../utils/text";
-import { withFileLock } from "./lock";
+import { withCrossProcessLock, withFileLock } from "./lock";
 import { countWords, WORD_COUNT_VERSION } from "../utils/wordcount";
 
 const MCP_DIR = ".book-mcp";
@@ -81,6 +81,26 @@ export function getRegistry(): Registry | null {
 export function saveRegistry(registry: Registry): void {
   registry.updatedAt = new Date().toISOString();
   writeJSON(mcpPath("registry.json"), registry);
+}
+
+/** Whether this directory already holds a book project. */
+export function projectExists(): boolean {
+  return fs.existsSync(mcpPath("registry.json"));
+}
+
+/**
+ * The chapter ids that files in chapters/ are named for, registered or not. A
+ * file no registered chapter owns — left by a lost registry, or put there by
+ * hand — still claims its id: handing that id out again would give a new
+ * chapter the old one's file name and history.
+ */
+export function chapterFileIds(): string[] {
+  const dir = chaptersPath();
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .map((file) => /^(ch-\d+)(?=$|-|\.)/.exec(file)?.[1])
+    .filter((id): id is string => !!id);
 }
 
 export function initProject(
@@ -347,7 +367,8 @@ export function saveNotes(notes: Notes): void {
 export function updateNotes(
   mutate: (notes: Notes) => unknown | Promise<unknown>
 ): Promise<Notes> {
-  return withFileLock(mcpPath("notes.json"), async () => {
+  // The preview server writes notes too, from its own process.
+  return withCrossProcessLock(mcpPath("notes.json"), async () => {
     const notes = getNotes() ?? { notes: [] };
     const outcome = await mutate(notes);
     if (outcome !== ABORT) saveNotes(notes);
