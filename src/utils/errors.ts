@@ -1,12 +1,4 @@
+/** An error the tool caller caused or can fix; its message is shown to them as-is. */
 export class BookMCPError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BookMCPError";
-  }
-}
-
-export function requireRegistry() {
-  throw new BookMCPError(
-    "No book project found. Run book_init first to initialize a project."
-  );
+  override name = "BookMCPError";
 }

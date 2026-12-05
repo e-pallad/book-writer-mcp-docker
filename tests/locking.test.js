@@ -4,8 +4,8 @@
 // between their read and their write, so within one process they were atomic
 // by accident: the whole handler body ran in a single tick. Run against that
 // older code, only the cases marked REGRESSION below fail — the race was real
-// only where a handler genuinely yielded, which is book_author_from_linkedin
-// awaiting an HTTP fetch with the document already in hand.
+// only where a handler genuinely yielded: the author import of that time
+// awaited an HTTP fetch with the document already in hand.
 //
 // The transaction helpers are async, so every handler now has an await point
 // between its read and its write. That makes the lock load-bearing rather than
@@ -264,7 +264,7 @@ test("REGRESSION: a write that yields mid-transaction still sees its own state",
   const { dir } = await newProject(t);
   const { updateStoryBible } = require("../dist-tsc/storage/filestore");
 
-  // Mimics book_author_from_linkedin: a real await between read and write.
+  // A real await between read and write, as in a handler that fetches mid-transaction.
   const slow = updateStoryBible(async (bible) => {
     bible.themes.push("slow");
     await new Promise((r) => setTimeout(r, 30));

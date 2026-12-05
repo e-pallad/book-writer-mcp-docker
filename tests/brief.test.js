@@ -76,7 +76,6 @@ const WRITE_TOOLS = [
   "book_stylesheet_remove",
   "book_cover_create_spec",
   "book_ai_disclosure_generate",
-  "book_author_from_linkedin",
   "book_author_update_profile",
   "book_author_regenerate_intro",
   "book_author_update_intro",

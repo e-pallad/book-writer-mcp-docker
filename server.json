@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.e-pallad/book-writer-mcp",
+  "description": "Write books with Claude: chapters, story bible, continuity checks, DOCX and EPUB export.",
+  "repository": {
+    "url": "https://github.com/e-pallad/book-writer-mcp-docker",
+    "source": "github"
+  },
+  "version": "1.4.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "book-writer-mcp",
+      "version": "1.4.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "BOOK_PROJECT_DIR",
+          "description": "Folder the book project lives in (default: the working directory)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

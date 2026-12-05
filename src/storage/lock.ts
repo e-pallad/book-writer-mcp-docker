@@ -6,8 +6,8 @@
 // but that says nothing about two tool calls overlapping. Whenever a handler
 // yields between its read and its write, a second call can read the same
 // starting state, and whichever writes last silently discards the other's
-// change. book_author_from_linkedin is the clearest case: it awaits an HTTP
-// fetch with the document already in hand.
+// change. Any handler that awaits with the document already in hand (an
+// async mutate callback, for instance) is exposed this way.
 //
 // Locking the read and the write separately would not help — each is already
 // atomic on its own. What has to be held is the span between them, which is

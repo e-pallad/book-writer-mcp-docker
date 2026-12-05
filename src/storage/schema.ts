@@ -46,6 +46,9 @@ export interface Registry {
 
 export interface AuthorProfile {
   name: string;
+  /** Author website or profile link; stored for reference, never fetched. */
+  website?: string;
+  /** Written by versions before 1.4.0 (the LinkedIn import); kept so old profiles still read. */
   linkedinUrl?: string;
   headline?: string;
   location?: string;

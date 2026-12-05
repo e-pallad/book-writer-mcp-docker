@@ -662,7 +662,7 @@ export function updateAuthorProfile(
     mcpPath("author-profile.json"),
     getAuthorProfile,
     saveAuthorProfile,
-    "No author profile found. Run book_author_from_linkedin or book_author_update_profile first.",
+    "No author profile yet. Create one with book_author_update_profile.",
     mutate
   );
 }

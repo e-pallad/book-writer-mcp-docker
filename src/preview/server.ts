@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // The live preview server.
 //
 // This used to be ~120 lines of JavaScript assembled as an array of strings,
