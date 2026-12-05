@@ -206,26 +206,18 @@ test("the preview answers only to localhost, IP addresses and listed hosts", () 
   assert.ok(isAllowedHost("NAS.local:3457", ["nas.local"]));
 });
 
-test("the LinkedIn import fetches only from linkedin.com", async (t) => {
-  const { isLinkedInUrl } = require("../dist-tsc/tools/author");
-  assert.ok(isLinkedInUrl("https://www.linkedin.com/in/someone"));
-  assert.ok(isLinkedInUrl("https://de.linkedin.com/in/someone/"));
-  for (const url of [
-    "http://www.linkedin.com/in/x",
-    "https://linkedin.com.evil.example/in/x",
-    "https://evil.example/?linkedin.com",
-    "http://169.254.169.254/latest/meta-data",
-    "https://user@www.linkedin.com/in/x",
-    "https://www.linkedin.com:8443/in/x",
-    "not a url",
-  ]) {
-    assert.ok(!isLinkedInUrl(url), url);
-  }
+test("the author tools make no network request and the LinkedIn import is gone", async (t) => {
   const { api } = await newProject(t);
-  await assert.rejects(
-    callJson(api, "book_author_from_linkedin", { linkedinUrl: "http://localhost:3456/health" }),
-    /not a LinkedIn profile URL/
-  );
+  await assert.rejects(callJson(api, "book_author_from_linkedin", { linkedinUrl: "https://www.linkedin.com/in/x" }));
+  const realFetch = global.fetch;
+  global.fetch = () => {
+    throw new Error("the author tools must not fetch");
+  };
+  t.after(() => {
+    global.fetch = realFetch;
+  });
+  await callJson(api, "book_author_update_profile", { website: "http://localhost:3456/health", headline: "novelist" });
+  await callJson(api, "book_author_regenerate_intro", {});
 });
 
 test("numeric entities outside Unicode are left as written", () => {

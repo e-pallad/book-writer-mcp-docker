@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import express, { NextFunction, Request, Response } from "express";
 import { createHash, randomUUID, timingSafeEqual } from "crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";

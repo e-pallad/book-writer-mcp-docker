@@ -1,15 +1,13 @@
+#!/usr/bin/env node
+// stdio entry point: what Claude Desktop, Claude Code and `npx book-writer-mcp`
+// launch. The HTTP entry point (http-server.ts) serves the same tools.
+
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "./server";
 
-const server = createServer();
-
-// Start the server with stdio transport
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-}
-
-main().catch((error) => {
-  console.error("Server failed to start:", error);
-  process.exit(1);
-});
+createServer()
+  .connect(new StdioServerTransport())
+  .catch((error: unknown) => {
+    console.error("book-writer-mcp could not start:", error);
+    process.exit(1);
+  });

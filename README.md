@@ -14,29 +14,22 @@ This is a [Model Context Protocol](https://modelcontextprotocol.io) server that 
 - **See your book take shape.** A built-in HTML preview renders your manuscript with beautiful book typography — Playfair Display headings, drop caps, justified text, ornamental dividers. The live preview server shows the draft as you write — updating only when the text actually changes — and lets you select a passage and mark it for revision, which saves it as a note on that chapter.
 - **Export to real formats.** One command compiles your manuscript to clean Markdown or a formatted `.docx` with title page, table of contents, page numbers, and configurable fonts/spacing.
 - **Design your cover.** Generate KDP-compliant cover specs with mood, color palettes, typography, and AI image prompts ready for DALL-E, Midjourney, or Stable Diffusion.
-- **Build your author profile.** Pull from LinkedIn or write manually — generates polished bios for your back cover and marketing.
+- **Build your author profile.** Fill in a profile, or paste your CV or an about page and let Claude fill it in. It drafts a full and a short bio for the back cover and for marketing.
 
 ## Quick Start
 
-### Install
-
-```bash
-git clone https://github.com/e-pallad/book-writer-mcp-docker.git
-cd book-writer-mcp-docker
-npm install
-npm run build
-```
+You need Node.js 18 or newer. No clone and no build: `npx` downloads the published package the first time it runs.
 
 ### Add to Claude Desktop
 
-Add this to your Claude Desktop MCP config (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
+Add this to your Claude Desktop MCP config (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
 
 ```json
 {
   "mcpServers": {
     "book-writer": {
-      "command": "node",
-      "args": ["/path/to/book-writer-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "book-writer-mcp"],
       "env": {
         "BOOK_PROJECT_DIR": "/path/to/your/book/folder"
       }
@@ -47,14 +40,18 @@ Add this to your Claude Desktop MCP config (`~/Library/Application Support/Claud
 
 ### Add to Claude Code
 
-In your project's `.mcp.json`:
+```bash
+claude mcp add book-writer --env BOOK_PROJECT_DIR=. -- npx -y book-writer-mcp
+```
+
+or in your project's `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "book-writer": {
-      "command": "node",
-      "args": ["/path/to/book-writer-mcp/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "book-writer-mcp"],
       "env": {
         "BOOK_PROJECT_DIR": "."
       }
@@ -62,6 +59,19 @@ In your project's `.mcp.json`:
   }
 }
 ```
+
+The package also installs `book-writer-mcp-http` (the remote HTTP server, see below) and `book-writer-mcp-preview` (the preview reader).
+
+### From source
+
+```bash
+git clone https://github.com/e-pallad/book-writer-mcp-docker.git
+cd book-writer-mcp-docker
+npm install
+npm run build
+```
+
+Then use `"command": "node"` with `"args": ["/path/to/book-writer-mcp-docker/dist/index.js"]` in the configs above.
 
 ### Start Writing
 
@@ -405,8 +415,7 @@ Afterwards the repo's `docker-compose.yml` still drives `auto-update.sh`, while 
 
 | Tool | What it does |
 |------|-------------|
-| `book_author_from_linkedin` | Build author profile from LinkedIn |
-| `book_author_update_profile` | Manually update profile details |
+| `book_author_update_profile` | Create or update the profile: name, role, summary, work, education, earlier books |
 | `book_author_regenerate_intro` | Regenerate bio from profile data |
 | `book_author_update_intro` | Directly edit the generated bio |
 | `book_author_get_profile` | Retrieve the full author profile |
@@ -1696,7 +1705,7 @@ The story bible tracks every character, relationship, and plot thread. Continuit
 
 > "Turn my expertise in supply chain optimization into a book. I have keynote slides and some blog posts to start from."
 
-The AI structures your knowledge into chapters, maintains a consistent professional tone, and generates a cover spec and author bio from your LinkedIn profile.
+The AI structures your knowledge into chapters, maintains a consistent professional tone, and generates a cover spec and an author bio from the CV you paste in.
 
 ### Self-publishing to KDP
 
@@ -1743,7 +1752,13 @@ register the module in `createServer`.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). The first version (April 2026) was written by arupmaity1; it has since been rewritten and extended.
+
+## Releasing
+
+1. Bump `version` in `package.json`, `server.json` (twice) and `src/server.ts`. `tests/package.test.js` fails if they disagree.
+2. `npm publish` (runs the type check and the tests first).
+3. `mcp-publisher login github`, then `mcp-publisher publish` to update the entry in the [MCP Registry](https://registry.modelcontextprotocol.io).
 
 ## Reducing the tokens the tools cost
 
